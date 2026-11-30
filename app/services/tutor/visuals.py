@@ -1,7 +1,7 @@
 """Visuals: what the Visualizer submits, and the framed page the User sees.
 
 A Visual is model-written HTML, so it only ever renders inside an opaque-origin
-``<iframe sandbox="allow-scripts">`` (ADR-0009). The server, not the browser,
+``<iframe sandbox="allow-scripts">`` (ADR-0010). The server, not the browser,
 wraps the model's markup in the framed document: a CSP that blocks every
 network load, then the app's base stylesheet and an error reporter that tells
 the parent page when the Visual throws, then the model's markup, which may
@@ -63,7 +63,7 @@ class SubmitVisualInput(BaseModel):
             "e.g. 'Drag the angle slider to change the launch angle.'"
         ),
     )
-    # No size cap: the Visualizer's max_tokens is the only bound (ADR-0009).
+    # No size cap: the Visualizer's max_tokens is the only bound (ADR-0010).
     html: str = Field(
         min_length=1,
         pattern=r"\S",
@@ -111,7 +111,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 # target origin is "*" because this opaque-origin frame can't name the app's
 # origin; the message carries only the error text. The parent checks the
 # message's source frame, and nothing stores the error or sends it to the
-# Tutor (ADR-0009).
+# Tutor (ADR-0010).
 ERROR_REPORTER = """\
 (() => {
   let sent = false;

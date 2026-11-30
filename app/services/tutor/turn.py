@@ -14,7 +14,7 @@ Each turn is one trace (ADR-0008) in the Conversation's session: the Tutor's
 run, any Grader runs and the Researcher runs its tools start all nest in it.
 """
 
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import replace
 from typing import Any
@@ -26,9 +26,11 @@ from app.core.database import Database
 from app.core.exceptions import (
     ConversationNotFoundError,
     NoPendingQuizError,
+    NothingToRetryError,
     QuizPendingError,
 )
 from app.core.ports import ApiMessage, ContentBlock, ModelClient, Span, Tracer
+from app.models.conversation import Message
 from app.repositories.agent_runs import AgentRunRepository
 from app.repositories.concepts import ConceptRepository
 from app.repositories.conversations import ConversationRepository
@@ -49,22 +51,20 @@ from app.services.agent.tool import ToolRegistry
 from app.services.agent.tracing import NOOP_TRACER, RunObserver
 from app.services.agent.usage import RequestMetadata, to_json
 from app.services.learning.grader import Grader, GradeVerdict, verdict_of
+from app.services.learning.quiz import (
+    AskQuizInput,
+    QuizAnswer,
+    check_answers,
+    free_text_briefs,
+    resolve_quiz,
+)
 from app.services.tutor.context import (
     CONTEXT_ROLE,
     context_snapshot,
     to_api_history,
 )
 from app.services.tutor.conversations import title_from_message
-from app.services.tutor.quiz import (
-    ASK_QUIZ,
-    AskQuizInput,
-    QuizAnswer,
-    QuizPendingEvent,
-    check_answers,
-    free_text_briefs,
-    redact,
-    resolve_quiz,
-)
+from app.services.tutor.quiz import ASK_QUIZ, QuizPendingEvent, redact
 from app.services.tutor.specs import tutor_spec
 
 type TutorEvent = SubagentEvent | QuizPendingEvent
@@ -103,8 +103,10 @@ class TutorTurn:
     async def retry(self, conversation_id: str) -> AsyncIterator[TutorEvent]:
         """Re-run from stored history, adding no message (after tail repair).
 
-        Raises ``ConversationNotFoundError`` or ``QuizPendingError`` before
-        anything streams.
+        Only an unfinished turn can be retried: one whose tail is a user-role
+        message, unanswered tool calls or a ``pause_turn`` reply. Raises
+        ``ConversationNotFoundError``, ``QuizPendingError`` or
+        ``NothingToRetryError`` before anything streams.
         """
         history = await self._prepare(conversation_id, None)
         return self._traced(
@@ -274,13 +276,13 @@ class TutorTurn:
                 raise ConversationNotFoundError(conversation_id)
             if await PendingQuizRepository(session).get(conversation_id) is not None:
                 raise QuizPendingError()
-            stored = [
-                {"role": m.role, "content": m.content}
-                for m in await repository.messages(conversation_id)
-            ]
+            messages = await repository.messages(conversation_id)
+            stored = [{"role": m.role, "content": m.content} for m in messages]
             # Context messages are user-side and hold no tool results, so
             # tail repair ignores them.
             repair = tail_repair(stored)
+            if text is None and not repair and not _unfinished(messages):
+                raise NothingToRetryError()
             if repair:
                 await repository.add_message(conversation_id, "user", repair)
             if text is not None:
@@ -318,6 +320,18 @@ class TutorTurn:
         await repository.add_message(
             conversation_id, CONTEXT_ROLE, [{"type": "text", "text": snapshot}]
         )
+
+
+def _unfinished(messages: Sequence[Message]) -> bool:
+    """Whether the stored tail is a turn that stopped before the Tutor's reply
+    ended: a user-role message (the request failed or was dropped before a
+    response completed) or a reply paused by a server tool (``pause_turn``),
+    which continues by sending the history again. Unanswered tool calls are
+    the third case; the caller sees those as a non-empty tail repair."""
+    tail = next((m for m in reversed(messages) if m.role != CONTEXT_ROLE), None)
+    if tail is None:
+        return False
+    return tail.role == "user" or tail.stop_reason == "pause_turn"
 
 
 class _ConversationSink:

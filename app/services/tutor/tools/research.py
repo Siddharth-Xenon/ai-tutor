@@ -86,22 +86,26 @@ class _Recorder:
 def _brief_and_sources(
     answer: list[ContentBlock], results: list[ContentBlock]
 ) -> tuple[str, list[ContentBlock]]:
-    """The answer's text with citations dropped, and the blocks it cited."""
+    """The answer's text with citations dropped, and the blocks it cited.
+
+    A Source citation is resolved by ``search_result_index``: the position of
+    the cited block among every ``search_result`` in the Researcher's request,
+    which is the order ``results`` recorded them in. ``(source, title)`` is not
+    unique: size splitting gives two Chunks on one page under one heading.
+    """
     text = "".join(b["text"] for b in answer if b.get("type") == "text")
-    by_key: dict[tuple[str, str], ContentBlock] = {
-        (r["source"], r["title"]): r for r in results
-    }
     sources: list[ContentBlock] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str] | int] = set()
     for block in answer:
         citations: list[ContentBlock] = block.get("citations") or []
         for citation in citations:
             kind = citation.get("type")
-            key: tuple[str, str]
+            key: tuple[str, str] | int
             found: ContentBlock | None
             if kind == "search_result_location":
-                key = (citation["source"], citation["title"])
-                found = by_key.get(key)
+                index: int = citation["search_result_index"]
+                key = index
+                found = results[index] if 0 <= index < len(results) else None
             elif kind == "web_search_result_location":
                 key = (citation["url"], citation["title"])
                 found = {

@@ -3,7 +3,7 @@
 The page is parsed with tree-sitter's HTML grammar, then the body of each
 ``<script>`` with its JavaScript grammar. Every ``ERROR`` or ``MISSING`` node
 in either tree is one reported issue. tree-sitter is a parser, not an engine:
-this catches syntax errors only, never runtime ones (ADR-0009).
+this catches syntax errors only, never runtime ones (ADR-0010).
 """
 
 from dataclasses import dataclass

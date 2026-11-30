@@ -1,7 +1,7 @@
 """``visualize``: the Tutor asks a Visualizer for an interactive Visual.
 
 The Visualizer is a Subagent (ADR-0005) whose final tool, ``submit_visual``,
-carries the Visual. The Tutor gets back only the title and caption (ADR-0009):
+carries the Visual. The Tutor gets back only the title and caption (ADR-0010):
 Conversations are replayed append-only, so the HTML would be paid for on every
 later turn. The Visual itself, framed by ``frame_document``, is the streamed
 Trace payload, and stays stored in the Visualizer's run.

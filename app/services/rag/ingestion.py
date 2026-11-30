@@ -92,8 +92,8 @@ class IngestionService:
         """Store the file and register (or reuse) its Source."""
         if not filename.lower().endswith(".pdf"):
             raise NotAPdfError(filename)
-        sha256 = hashlib.sha256(data).hexdigest()
-        await asyncio.to_thread(self._store, sha256, data)
+        # Hashing and writing up to 50 MB would stall every other request.
+        sha256 = await asyncio.to_thread(self._store, data)
 
         async with self._database.unit_of_work() as session:
             repository = SourceRepository(session)
@@ -109,11 +109,15 @@ class IngestionService:
             count = await repository.count_chunks(existing.id)
             return Upload(SourceInfo.of(existing, count), needs_ingestion=True)
 
-    def _store(self, sha256: str, data: bytes) -> None:
+    def _store(self, data: bytes) -> str:
+        """Write the file under its sha256 unless it is there; return the hash.
+        Blocking: run it in a thread."""
+        sha256 = hashlib.sha256(data).hexdigest()
         self._upload_dir.mkdir(parents=True, exist_ok=True)
         path = self._path(sha256)
         if not path.exists():
             path.write_bytes(data)
+        return sha256
 
     async def ingest(self, source_id: str) -> None:
         """Extract, chunk and store one Source. Never raises."""
@@ -134,7 +138,8 @@ class IngestionService:
 
         pages = await self._extractor.extract(str(self._path(sha256)))
         skipped = [p.number for p in pages if not p.text.strip()]
-        drafts = chunk_pages(pages)
+        # Token counting over a whole book is CPU-bound: off the event loop.
+        drafts = await asyncio.to_thread(chunk_pages, pages)
         if not drafts:
             await self._fail(source_id, NO_TEXT, page_count=len(pages))
             return

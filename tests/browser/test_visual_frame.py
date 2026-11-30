@@ -1,4 +1,4 @@
-"""Browser smoke test: a Visual's frame isolates it, as ADR-0009 depends on.
+"""Browser smoke test: a Visual's frame isolates it, as ADR-0010 depends on.
 
 The real app is served over a socket with a scripted ``ModelClient`` and opened
 in headless Chromium. Each case asks the Tutor for one Visual and watches its

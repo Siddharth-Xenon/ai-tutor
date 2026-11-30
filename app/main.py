@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -28,11 +28,15 @@ def create_app(container: Container | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-        await prepare(resolved)
-        yield
-        await resolved.database.dispose()
-        # Flushes buffered spans; blocking network I/O, so off the loop.
-        await asyncio.to_thread(resolved.tracer.shutdown)
+        # Callbacks run in reverse order on exit, each even when startup or an
+        # earlier one raised: a failed dispose must not leave spans unflushed.
+        async with AsyncExitStack() as cleanup:
+            # Flushes buffered spans; blocking network I/O, so off the loop.
+            cleanup.push_async_callback(asyncio.to_thread, resolved.tracer.shutdown)
+            cleanup.push_async_callback(resolved.vector_store.close)
+            cleanup.push_async_callback(resolved.database.dispose)
+            await prepare(resolved)
+            yield
 
     app = FastAPI(title="AI Tutor", version="0.1.0", lifespan=lifespan)
     app.state.container = resolved
@@ -48,7 +52,7 @@ DEMO_DATABASE = Path("data/demo.db")
 
 def create_demo_app() -> FastAPI:
     """Demo mode on the copy of the fixture database ``python -m app demo``
-    made; no key is read or needed."""
+    made; no key is needed, and an exported one is never used."""
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         database_url=f"sqlite+aiosqlite:///{DEMO_DATABASE.as_posix()}",

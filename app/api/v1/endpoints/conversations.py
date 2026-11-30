@@ -66,7 +66,8 @@ async def send_message(
     responses={200: {"content": {"text/event-stream": {}}}},
 )
 async def retry_turn(conversation_id: str, turn: TutorTurnDep) -> StreamingResponse:
-    """Re-run the last turn from stored history; adds no message.
+    """Re-run the last turn from stored history; adds no message. A turn that
+    finished is a 409 (``nothing_to_retry``).
 
     Stop is not an endpoint: the client aborts its request, and the server
     treats that as a disconnect, which cancels the run at once.

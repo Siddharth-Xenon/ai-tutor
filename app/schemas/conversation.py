@@ -90,7 +90,7 @@ class AgentRunOut(BaseModel):
 
 class VisualOut(BaseModel):
     """A Visual, shown as a card at its ``visualize`` call. ``document`` is the
-    framed page for a sandboxed iframe's ``srcdoc`` (ADR-0009)."""
+    framed page for a sandboxed iframe's ``srcdoc`` (ADR-0010)."""
 
     model_config = ConfigDict(from_attributes=True)
 

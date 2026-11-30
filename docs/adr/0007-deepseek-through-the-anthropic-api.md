@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: amended by ADR-0009
 ---
 
 # Run on DeepSeek through its Anthropic-compatible endpoint

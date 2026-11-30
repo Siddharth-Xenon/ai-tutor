@@ -3,7 +3,9 @@
 from typing import Any
 
 import httpx
+import pytest
 
+from app.core.config import Settings
 from app.core.ports import ContentBlock
 from tests.api.conftest import parse_sse, send
 from tests.fakes.model import ScriptedModelClient, ScriptedReply
@@ -95,6 +97,34 @@ async def test_pause_turn_resends_with_no_extra_message_and_the_reply_continues(
     assert second.messages[-1]["role"] == "assistant"
     roles = [m["role"] for m in await stored(client, conversation)]
     assert roles == ["user", "assistant", "assistant"]
+
+
+class TestPauseTurnCap:
+    @pytest.fixture
+    def settings(self, settings: Settings) -> Settings:
+        return settings.model_copy(update={"tutor_max_tool_rounds": 2})
+
+    async def test_a_model_that_keeps_pausing_stops_at_the_tool_round_cap(
+        self, client: httpx.AsyncClient, model: ScriptedModelClient
+    ) -> None:
+        model.script(
+            *(
+                ScriptedReply(
+                    "Searching.", stop_reason="pause_turn", blocks=search("q")
+                )
+                for _ in range(3)
+            )
+        )
+        conversation = await new_conversation(client)
+
+        events = parse_sse(await send(client, conversation, "Go"))
+
+        assert len(model.requests) == 2
+        assert [d["kind"] for n, d in events if n == "notice"] == ["tool_round_cap"]
+        assert events[-1] == ("turn_end", {"run_id": None, "stop_reason": "pause_turn"})
+        # The paused reply is the tail, so Retry can resume it later.
+        roles = [m["role"] for m in await stored(client, conversation)]
+        assert roles == ["user", "assistant", "assistant"]
 
 
 async def test_web_results_are_stored_but_never_indexed_as_sources(

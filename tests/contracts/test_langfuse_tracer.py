@@ -165,3 +165,13 @@ def test_a_broken_client_never_raises() -> None:
     span = tracer.trace("tutor-turn", session_id=SESSION)
     span.child("tutor", "agent").end(error="x")
     span.end()
+
+
+def test_a_failed_flush_on_shutdown_never_raises() -> None:
+    class Unreachable:
+        def shutdown(self) -> None:
+            raise ConnectionError("langfuse is down")
+
+    tracer = LangfuseTracer(Unreachable())  # pyright: ignore[reportArgumentType]
+
+    tracer.shutdown()

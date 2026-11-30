@@ -37,6 +37,17 @@ class QuizPendingError(AppError):
         super().__init__("Answer or skip the pending Quiz first.")
 
 
+class NothingToRetryError(AppError):
+    """The last turn finished, so a retry would re-send a history that ends in
+    the Tutor's reply. Only an unfinished turn can be retried."""
+
+    status_code = 409
+    code = "nothing_to_retry"
+
+    def __init__(self) -> None:
+        super().__init__("The last turn finished; there is nothing to retry.")
+
+
 class NoPendingQuizError(AppError):
     status_code = 409
     code = "no_pending_quiz"
@@ -101,3 +112,14 @@ class DemoModeOffError(NotFoundError):
 
     def __init__(self) -> None:
         super().__init__("Demo mode is off.")
+
+
+class DemoReadOnlyError(AppError):
+    """Demo mode never writes the Library: demo chunk ids would collide with
+    real ones in the shared vector namespace and overwrite their vectors."""
+
+    status_code = 403
+    code = "demo_read_only"
+
+    def __init__(self) -> None:
+        super().__init__("Demo mode is read-only: uploads and reindex are off.")

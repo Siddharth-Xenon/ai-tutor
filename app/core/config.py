@@ -137,12 +137,15 @@ class Settings(BaseSettings):
     # on (spike 05); Claude rejects forced tool_choice with thinking, so set
     # this false when model_base_url points at Anthropic.
     grader_force_tool: bool = True
+    # Experiment 1's model-tier arm: the same Grader on a cheaper model from
+    # the same provider (claude-haiku-5-5 when model_base_url is Anthropic).
+    grader_cheap_model: str = "deepseek-flash"
     # The Researcher Subagent, started by the Tutor's research tool.
     researcher_model: str = "deepseek-v4-pro"
     researcher_effort: str = "low"
     researcher_max_tokens: int = Field(default=16_000, gt=0)
     # The Visualizer Subagent, started by the Tutor's visualize tool. Its
-    # max_tokens is the only bound on a Visual's size (ADR-0009).
+    # max_tokens is the only bound on a Visual's size (ADR-0010).
     visualizer_model: str = "deepseek-v4-pro"
     visualizer_effort: str = "low"
     visualizer_max_tokens: int = Field(default=16_000, gt=0)

@@ -100,3 +100,11 @@ name = "services.rag imports nothing from services.tutor or services.learning"
 type = "forbidden"
 source_modules = ["app.services.rag"]
 forbidden_modules = ["app.services.tutor", "app.services.learning"]
+
+# ---------------------------------------------------------------------------
+# Pytest
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

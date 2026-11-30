@@ -1,0 +1,34 @@
+"""``create_app()``: exception handlers, the API router and the static UI."""
+
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from app.api.v1.router import api_router
+from app.core.config import get_settings
+from app.core.container import Container, build_container
+from app.core.exception_handlers import register_exception_handlers
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def create_app(container: Container | None = None) -> FastAPI:
+    """Build the app around a container; production builds its own."""
+    resolved = container or build_container(get_settings())
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        await resolved.database.create_all()
+        yield
+        await resolved.database.dispose()
+
+    app = FastAPI(title="AI Tutor", version="0.1.0", lifespan=lifespan)
+    app.state.container = resolved
+    register_exception_handlers(app)
+    app.include_router(api_router)
+    # Mounted last so /api routes win; html=True serves index.html at "/".
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    return app

@@ -5,6 +5,7 @@ import json
 import httpx
 import pytest
 
+from app.core.config import Settings
 from tests.api.conftest import parse_sse, send
 from tests.fakes.model import ScriptedModelClient, ScriptedReply
 
@@ -26,7 +27,7 @@ async def test_reply_streams_as_text_deltas_and_ends_with_turn_end(
 
 
 async def test_reopened_conversation_holds_exact_blocks_and_request_metadata(
-    client: httpx.AsyncClient, model: ScriptedModelClient
+    client: httpx.AsyncClient, model: ScriptedModelClient, settings: Settings
 ) -> None:
     model.script(
         ScriptedReply(
@@ -53,14 +54,16 @@ async def test_reopened_conversation_holds_exact_blocks_and_request_metadata(
         {"type": "text", "text": "Hello!"},
     ]
     meta = assistant["request"]
-    assert meta["model"] == "deepseek-v4-pro"
+    assert meta["model"] == settings.tutor_model
     assert meta["stop_reason"] == "end_turn"
     assert meta["usage"]["output_tokens"] == 100_000
     assert meta["time_to_first_token_ms"] >= 0
     assert meta["total_ms"] >= meta["time_to_first_token_ms"]
-    # deepseek-v4-pro peak prices: $1.32 per 1M input, $3.96 per 1M output
-    # (100k -> $0.396), $0.044 per 1M cache reads.
-    assert meta["cost_usd"] == pytest.approx(1.32 + 0.396 + 0.044)
+    # Prices are per 1M tokens: 1M input, 100k output, 1M cache reads.
+    price = settings.prices[settings.tutor_model]
+    assert meta["cost_usd"] == pytest.approx(
+        price.input + price.output / 10 + price.cache_read
+    )
     assert user["request"] is None
 
 

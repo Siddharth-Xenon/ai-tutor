@@ -16,7 +16,7 @@ def test_env_cannot_override_configuration(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv("TUTOR_MODEL", "something-else")
     monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///elsewhere.db")
     settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
-    assert settings.tutor_model == "deepseek-v4-pro"
+    assert settings.tutor_model == Settings.model_fields["tutor_model"].default
     assert settings.database_url == "sqlite+aiosqlite:///data/tutor.db"
 
 

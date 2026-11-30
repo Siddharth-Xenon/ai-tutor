@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.router import api_router
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.container import Container, build_container
 from app.core.exception_handlers import register_exception_handlers
 
@@ -38,3 +38,17 @@ def create_app(container: Container | None = None) -> FastAPI:
     # Mounted last so /api routes win; html=True serves index.html at "/".
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     return app
+
+
+DEMO_DATABASE = Path("data/demo.db")
+
+
+def create_demo_app() -> FastAPI:
+    """Demo mode on the copy of the fixture database ``python -m app demo``
+    made; no key is read or needed."""
+    settings = Settings(
+        _env_file=None,  # pyright: ignore[reportCallIssue]
+        database_url=f"sqlite+aiosqlite:///{DEMO_DATABASE.as_posix()}",
+        upload_dir="data/demo-uploads",
+    )
+    return create_app(build_container(settings, demo_mode=True))

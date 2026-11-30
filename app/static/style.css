@@ -1,4 +1,4 @@
-﻿:root { --bg: #fff; --fg: #1d1d1f; --muted: #6e6e73; --line: #e5e5ea; --accent: #2b59c3; --user: #f2f4f8; }
+:root { --bg: #fff; --fg: #1d1d1f; --muted: #6e6e73; --line: #e5e5ea; --accent: #2b59c3; --user: #f2f4f8; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #161618; --fg: #ececf0; --muted: #9a9aa2; --line: #2c2c31; --accent: #7aa2ff; --user: #222228; }
 }
@@ -48,3 +48,6 @@ body { margin: 0; height: 100vh; display: flex; font: 15px/1.5 system-ui, sans-s
 .quiz-question { margin-bottom: 10px; }
 .quiz-option { display: block; margin: 4px 0; text-align: left; }
 .quiz-option.chosen { outline: 2px solid #4a6cf7; }
+
+.play { margin-left: 0.5em; font-size: 0.8em; }
+

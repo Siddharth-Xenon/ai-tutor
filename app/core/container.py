@@ -4,7 +4,7 @@ The only module allowed to import ``app.clients`` (enforced by import-linter).
 Tests and demo mode call ``build_container`` with their own adapters.
 """
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from anthropic import AsyncAnthropic
@@ -14,10 +14,13 @@ from app.clients.anthropic_model import AnthropicModelClient
 from app.clients.openai_embedder import OpenAIEmbedder
 from app.clients.pinecone_store import PineconeVectorStore
 from app.clients.pymupdf_extractor import PyMuPdfExtractor
+from app.clients.replay_model import ReplayModelClient
 from app.core.config import Settings
 from app.core.database import Database
 from app.core.ports import Embedder, Extractor, ModelClient, VectorStore
 from app.services.agent.loop import AgentLoop
+from app.services.agent.recording import Recording
+from app.services.agent.replay import RecordedTool
 from app.services.agent.subagent import SubagentRunner
 from app.services.agent.tool import Tool, ToolRegistry
 from app.services.learning.explained import ExplainedRecorder
@@ -25,6 +28,7 @@ from app.services.rag.indexing import LibraryIndex, ReindexService
 from app.services.rag.ingestion import IngestionService
 from app.services.rag.retrieval import LibrarySearch
 from app.services.tutor.conversations import ConversationService
+from app.services.tutor.demo import DemoService
 from app.services.tutor.quiz import AskQuiz
 from app.services.tutor.specs import researcher_spec
 from app.services.tutor.tools.mark_explained import MarkExplained
@@ -43,6 +47,8 @@ class Container:
     reindex: ReindexService
     conversations: ConversationService
     tutor_turn: TutorTurn
+    demo: DemoService | None = None
+    """Set in demo mode only."""
 
 
 def build_model_client(settings: Settings) -> ModelClient:
@@ -54,6 +60,22 @@ def build_model_client(settings: Settings) -> ModelClient:
         base_url=settings.model_base_url,
     )
     return AnthropicModelClient(client, refusal_fallback=settings.refusal_fallback)
+
+
+def build_replay_model_client(
+    recording: Recording | Callable[[], Awaitable[Recording]],
+    *,
+    delay_s: float = 0.02,
+) -> ModelClient:
+    """Demo mode's ``ModelClient``: streams recorded responses."""
+    if isinstance(recording, Recording):
+        fixed = recording
+
+        async def load() -> Recording:
+            return fixed
+
+        return ReplayModelClient(load, delay_s=delay_s)
+    return ReplayModelClient(recording, delay_s=delay_s)
 
 
 def build_extractor() -> Extractor:
@@ -86,10 +108,17 @@ def build_container(
     embedder: Embedder | None = None,
     vector_store: VectorStore | None = None,
     extra_tools: Sequence[Tool] = (),
+    demo_mode: bool = False,
+    replay_delay_s: float = 0.02,
 ) -> Container:
     """``extra_tools`` are registered beside the Tutor's own (tests use it to
-    probe the loop)."""
+    probe the loop). ``demo_mode``: the database is the recording; the replay
+    ``ModelClient`` and recorded tool results stand in, so no key is needed
+    and no model, embedder or vector store is called."""
     database = Database(settings.database_url)
+    demo = DemoService(database) if demo_mode else None
+    if model_client is None and demo is not None:
+        model_client = build_replay_model_client(demo.recording, delay_s=replay_delay_s)
     model = model_client or build_model_client(settings)
     pdf = extractor or build_extractor()
     store = vector_store or build_vector_store(settings)
@@ -100,7 +129,10 @@ def build_container(
         batch_size=settings.upsert_batch_size,
         visibility_timeout_s=settings.visibility_timeout_s,
     )
-    search = SearchSources(LibrarySearch(database, vectorizer, store))
+    search: Tool = SearchSources(LibrarySearch(database, vectorizer, store))
+    if demo is not None:
+        # Playback: the stored result for the same query, nothing searched.
+        search = RecordedTool(search, demo.recording)
     research = Research(
         SubagentRunner(AgentLoop(model, settings.prices)),
         researcher_spec(settings, ToolRegistry([search])),
@@ -123,4 +155,5 @@ def build_container(
         reindex=ReindexService(database, store, library),
         conversations=ConversationService(database),
         tutor_turn=TutorTurn(database, model, settings, tutor_tools),
+        demo=demo,
     )

@@ -87,8 +87,8 @@ function addUsage(t, r) {
 function totalsLabel(t) {
   if (t.ttft === null) return "";
   const cost = t.cost === null ? "cost n/a" : `$${t.cost.toFixed(4)}`;
-  return ` · in ${t.input}, cache read ${t.cacheRead}, cache write ${t.cacheWrite}, out ${t.output}` +
-    ` · first token ${(t.ttft / 1000).toFixed(1)}s, total ${(t.ms / 1000).toFixed(1)}s · ${cost}`;
+  return ` Â· in ${t.input}, cache read ${t.cacheRead}, cache write ${t.cacheWrite}, out ${t.output}` +
+    ` Â· first token ${(t.ttft / 1000).toFixed(1)}s, total ${(t.ms / 1000).toFixed(1)}s Â· ${cost}`;
 }
 
 // A Subagent run nested under its parent call: its own collapsible list.
@@ -219,6 +219,15 @@ async function loadList() {
     li.title = c.title;
     li.classList.toggle("active", c.id === currentId);
     li.onclick = () => openConversation(c.id);
+    if (demoMode) {
+      const play = document.createElement("button");
+      play.type = "button";
+      play.className = "play";
+      play.textContent = "Play";
+      play.title = "Play this recorded Conversation back from its start";
+      play.onclick = (e) => { e.stopPropagation(); startPlayback(c.id); };
+      li.append(play);
+    }
     return li;
   }));
 }
@@ -229,7 +238,28 @@ async function openConversation(id) {
   pane.replaceChildren();
   renderStored(conversation.messages, conversation.agent_runs);
   showQuiz(conversation.pending_quiz);
+  prefillMessage();
   await loadList();
+}
+
+// Demo mode: playback pre-fills each recorded User message and Quiz answer;
+// the User presses Send / Submit, and the recorded replies stream back.
+let demoMode = false;
+let playback = null;  // { id, steps, next }
+function nextStep(kind) {
+  if (!playback || playback.id !== currentId) return null;
+  const step = playback.steps[playback.next];
+  return step && step.kind === kind ? step : null;
+}
+function prefillMessage() {
+  const step = nextStep("message");
+  if (step) input.value = step.text;
+}
+async function startPlayback(id) {
+  const response = await fetch(`/api/v1/demo/conversations/${id}/playback`, { method: "POST" });
+  const body = await response.json();
+  playback = { id: body.conversation_id, steps: body.steps, next: 0 };
+  await openConversation(body.conversation_id);
 }
 
 // Quiz card: option buttons per question, Submit and Skip. While a Quiz is
@@ -239,7 +269,7 @@ function lockChat(locked) {
   quizLocked = locked;
   input.disabled = locked;
   sendButton.disabled = locked;
-  input.placeholder = locked ? "Answer or skip the Quiz first" : "Ask the Tutor…";
+  input.placeholder = locked ? "Answer or skip the Quiz first" : "Ask the Tutorâ€¦";
 }
 
 function showQuiz(pending) {
@@ -287,11 +317,18 @@ function showQuiz(pending) {
       block.append(text);
     }
     card.append(block);
+    const recorded = nextStep("quiz")?.answers?.[qi];
+    if (typeof recorded === "number") buttons[recorded]?.click();
+    else if (typeof recorded === "string") {
+      const text = block.querySelector("textarea");
+      if (text) { text.value = recorded; text.oninput(); }
+    }
   });
   const skip = document.createElement("button");
   skip.type = "button";
   skip.textContent = "Skip";
   const resolve = (body) => {
+    if (nextStep("quiz")) playback.next += 1;
     card.remove();
     lockChat(false);
     streamReply(`${api}/${currentId}/quiz`, { tool_use_id: pending.tool_use_id, ...body });
@@ -414,7 +451,7 @@ async function streamReply(url, body) {
     sendButton.disabled = quizLocked;
     // Citations live only in the stored blocks: re-render the finished turn.
     if (cited) await openConversation(currentId);
-    else await loadList();
+    else { await loadList(); prefillMessage(); }
   }
 }
 
@@ -424,6 +461,7 @@ form.addEventListener("submit", async (e) => {
   if (!text || quizLocked) return;
   if (!currentId) await newConversation();
   input.value = "";
+  if (nextStep("message")) playback.next += 1;
   addMessage("user", text);
   await streamReply(`${api}/${currentId}/messages`, { text });
 });
@@ -432,7 +470,7 @@ input.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
 });
 document.getElementById("new-conversation").onclick = newConversation;
-loadList();
+fetch("/api/v1/demo").then((r) => r.json()).then((d) => { demoMode = d.enabled; loadList(); });
 
 // Library: upload PDFs and poll their status while any is still processing.
 const sourcesApi = "/api/v1/sources";

@@ -8,8 +8,9 @@ from collections.abc import Callable
 import pytest
 
 from app.core.config import Settings
-from app.core.container import build_model_client
+from app.core.container import build_model_client, build_replay_model_client
 from app.core.ports import ModelClient, ModelRequest, ModelResponse, TextDelta
+from app.services.agent.recording import Recording
 from tests.fakes.model import ScriptedModelClient, ScriptedReply
 
 USAGE_KEYS = {
@@ -24,11 +25,34 @@ def _fake() -> ModelClient:
     return ScriptedModelClient([ScriptedReply("Paris is the capital of France.")])
 
 
+def _replay() -> ModelClient:
+    """Fed from a stored transcript, shaped exactly as a Conversation stores it."""
+    transcript = [
+        {"role": "user", "content": [{"type": "text", "text": "Capital of France?"}]},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "Easy.", "signature": "s"},
+                {"type": "text", "text": "Paris is the capital of France."},
+            ],
+            "request": {
+                "model": "deepseek-v4-pro",
+                "usage": dict.fromkeys(USAGE_KEYS, 0) | {"output_tokens": 9},
+                "stop_reason": "end_turn",
+                "time_to_first_token_ms": 300,
+                "total_ms": 900,
+                "cost_usd": 0.0001,
+            },
+        },
+    ]
+    return build_replay_model_client(Recording.of([transcript]), delay_s=0)
+
+
 def _anthropic() -> ModelClient:
     return build_model_client(Settings())
 
 
-CLIENTS = [pytest.param(_fake, id="fake")]
+CLIENTS = [pytest.param(_fake, id="fake"), pytest.param(_replay, id="replay")]
 if os.environ.get("ANTHROPIC_API_KEY") or Settings().anthropic_api_key:
     CLIENTS.append(pytest.param(_anthropic, id="anthropic"))
 

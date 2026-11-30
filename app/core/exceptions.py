@@ -92,3 +92,12 @@ class VectorStoreError(AppError):
 
     status_code = 502
     code = "vector_store_failed"
+
+
+class DemoModeOffError(NotFoundError):
+    """Playback exists only in demo mode (``python -m app demo``)."""
+
+    code = "demo_mode_off"
+
+    def __init__(self) -> None:
+        super().__init__("Demo mode is off.")

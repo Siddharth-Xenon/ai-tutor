@@ -405,7 +405,9 @@ async function* readEvents(response) {
 }
 
 // Stop aborts the request; the server treats that as a disconnect and cancels
-// the run. A failed request offers Retry, which re-runs from stored history.
+// the run. A failed run offers Retry, which re-runs from stored history. A
+// refused request (4xx: a pending Quiz, a finished turn) offers none: the
+// server would refuse the retry the same way.
 const sendButton = document.getElementById("send");
 const stopButton = document.getElementById("stop");
 let controller = null;
@@ -437,7 +439,10 @@ async function streamReply(url, body) {
       body: body === null ? undefined : JSON.stringify(body),
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error((await response.json()).error?.message ?? "Request failed");
+    if (!response.ok) {
+      const message = (await response.json()).error?.message ?? "Request failed";
+      throw Object.assign(new Error(message), { status: response.status });
+    }
     for await (const event of readEvents(response)) {
       const run = event.data.run_id ? runs.get(event.data.run_id) : null;
       if (event.name === "subagent_start") {
@@ -478,7 +483,10 @@ async function streamReply(url, body) {
     }
   } catch (err) {
     if (err.name === "AbortError") trace.add({ kind: "notice", notice: "stopped" });
-    else failed = addMessage("error", err.message);
+    else {
+      const shown = addMessage("error", err.message);
+      if (!(err.status < 500)) failed = shown;  // no status: the network failed
+    }
   } finally {
     trace.finish();
     if (failed) showRetry(failed);

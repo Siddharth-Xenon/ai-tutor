@@ -20,6 +20,88 @@ function addMessage(role, text) {
   return el;
 }
 
+// ---------------------------------------------------------------------------
+// Trace: one collapsible list under each reply. Live events and stored blocks
+// both become the same items, so a reloaded Conversation looks identical.
+// ---------------------------------------------------------------------------
+const NOTICES = {
+  max_tokens: "The reply was cut off because it reached the length limit.",
+  refusal: "The model declined to continue this reply.",
+  tool_round_cap: "The reply stopped after reaching the tool step limit.",
+};
+const short = (value) => (typeof value === "string" ? value : JSON.stringify(value));
+
+function traceLine(item) {
+  const li = document.createElement("li");
+  if (item.kind === "thinking") li.textContent = `Thinking: ${item.text}`;
+  else if (item.kind === "tool_call") li.textContent = `Call ${item.name} ${short(item.input)}`;
+  else if (item.kind === "tool_result") {
+    li.textContent = `${item.is_error ? "Error" : "Result"}: ${short(item.content)}`;
+    li.classList.toggle("is-error", item.is_error);
+  } else if (item.kind === "notice") li.textContent = `Notice: ${NOTICES[item.notice] ?? item.notice}`;
+  return li;
+}
+
+// Returns {add(item), finish()} for one reply; the Trace appears once it has items.
+function createTrace(afterEl) {
+  const details = document.createElement("details");
+  details.className = "trace";
+  const summary = document.createElement("summary");
+  const list = document.createElement("ol");
+  details.append(summary, list);
+  let count = 0;
+  let notice = null;
+  return {
+    add(item) {
+      if (count === 0) afterEl.after(details);
+      list.appendChild(traceLine(item));
+      summary.textContent = `Trace (${++count} steps)`;
+      if (item.kind === "notice") notice = item.notice;
+    },
+    finish() {
+      if (!notice) return;
+      const el = document.createElement("div");
+      el.className = "notice";
+      el.textContent = NOTICES[notice] ?? notice;
+      (count ? details : afterEl).after(el);
+    },
+  };
+}
+
+function resultContent(block) {
+  const text = (block.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  if (block.is_error) return text;
+  try { return JSON.parse(text); } catch { return text; }
+}
+
+// Groups stored messages into turns: a User's text message, then the reply's
+// assistant responses and tool-result messages.
+function renderStored(messages) {
+  let i = 0;
+  while (i < messages.length) {
+    const m = messages[i++];
+    if (m.role === "user") addMessage("user", visibleText(m.content));
+    const steps = [];
+    while (i < messages.length && !(messages[i].role === "user" && messages[i].content.some((b) => b.type === "text"))) {
+      steps.push(messages[i++]);
+    }
+    if (!steps.length) continue;
+    const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => visibleText(s.content)).join(""));
+    const trace = createTrace(reply);
+    for (const s of steps) {
+      for (const b of s.content) {
+        if (b.type === "thinking" && b.thinking) trace.add({ kind: "thinking", text: b.thinking });
+        else if (b.type === "tool_use") trace.add({ kind: "tool_call", name: b.name, input: b.input });
+        else if (b.type === "tool_result") trace.add({ kind: "tool_result", content: resultContent(b), is_error: !!b.is_error });
+      }
+      const stop = s.request?.stop_reason;
+      if (stop === "max_tokens" || stop === "refusal") trace.add({ kind: "notice", notice: stop });
+    }
+    if (steps[steps.length - 1].role === "user") trace.add({ kind: "notice", notice: "tool_round_cap" });
+    trace.finish();
+  }
+}
+
 async function loadList() {
   const conversations = await (await fetch(api)).json();
   list.replaceChildren(...conversations.map((c) => {
@@ -36,7 +118,7 @@ async function openConversation(id) {
   currentId = id;
   const conversation = await (await fetch(`${api}/${id}`)).json();
   pane.replaceChildren();
-  for (const m of conversation.messages) addMessage(m.role, visibleText(m.content));
+  renderStored(conversation.messages);
   await loadList();
 }
 
@@ -76,6 +158,7 @@ form.addEventListener("submit", async (e) => {
   addMessage("user", text);
   const reply = addMessage("assistant", "");
   let replyText = "";
+  const trace = createTrace(reply);
   try {
     const response = await fetch(`${api}/${currentId}/messages`, {
       method: "POST",
@@ -88,6 +171,14 @@ form.addEventListener("submit", async (e) => {
         replyText += event.data.text;
         reply.innerHTML = renderMarkdown(replyText);
         pane.scrollTop = pane.scrollHeight;
+      } else if (event.name === "thinking_summary") {
+        trace.add({ kind: "thinking", text: event.data.text });
+      } else if (event.name === "tool_call") {
+        trace.add({ kind: "tool_call", name: event.data.name, input: event.data.input });
+      } else if (event.name === "tool_result") {
+        trace.add({ kind: "tool_result", content: event.data.content, is_error: event.data.is_error });
+      } else if (event.name === "notice") {
+        trace.add({ kind: "notice", notice: event.data.kind });
       } else if (event.name === "error") {
         addMessage("error", event.data.message);
       }
@@ -95,6 +186,7 @@ form.addEventListener("submit", async (e) => {
   } catch (err) {
     addMessage("error", err.message);
   } finally {
+    trace.finish();
     form.querySelector("button").disabled = false;
     await loadList();
   }

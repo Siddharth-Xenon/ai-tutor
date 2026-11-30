@@ -1,56 +1,12 @@
 """Seam 1: drive Conversations through the real app with a scripted model."""
 
 import json
-from collections.abc import AsyncIterator
-from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
 
-from app.core.config import Settings
-from app.core.container import build_container
-from app.main import create_app
+from tests.api.conftest import parse_sse, send
 from tests.fakes.model import ScriptedModelClient, ScriptedReply
-
-
-@pytest.fixture
-def model() -> ScriptedModelClient:
-    return ScriptedModelClient()
-
-
-@pytest.fixture
-async def client(
-    tmp_path: Path, model: ScriptedModelClient
-) -> AsyncIterator[httpx.AsyncClient]:
-    settings = Settings(
-        _env_file=None,  # pyright: ignore[reportCallIssue]
-        database_url=f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
-    )
-    container = build_container(settings, model_client=model)
-    app = create_app(container)
-    await container.database.create_all()
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
-    await container.database.dispose()
-
-
-def parse_sse(body: str) -> list[tuple[str, dict[str, Any]]]:
-    events: list[tuple[str, dict[str, Any]]] = []
-    for frame in body.strip().split("\n\n"):
-        lines = dict(line.split(": ", 1) for line in frame.splitlines())
-        events.append((lines["event"], json.loads(lines["data"])))
-    return events
-
-
-async def send(client: httpx.AsyncClient, conversation_id: str, text: str) -> str:
-    response = await client.post(
-        f"/api/v1/conversations/{conversation_id}/messages", json={"text": text}
-    )
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/event-stream")
-    return response.text
 
 
 async def test_reply_streams_as_text_deltas_and_ends_with_turn_end(
@@ -62,7 +18,7 @@ async def test_reply_streams_as_text_deltas_and_ends_with_turn_end(
     events = parse_sse(await send(client, conversation["id"], "What is a closure?"))
 
     names = [name for name, _ in events]
-    assert names == ["text_delta"] * 3 + ["turn_end"]
+    assert names == ["text_delta"] * 3 + ["thinking_summary", "turn_end"]
     assert "".join(d["text"] for n, d in events if n == "text_delta") == (
         "A **closure** captures variables."
     )

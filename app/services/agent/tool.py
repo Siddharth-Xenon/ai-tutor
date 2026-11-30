@@ -1,0 +1,108 @@
+"""Tool interface and registry (Command + Registry), with input validation.
+
+A tool is a command object: a name, a description, a Pydantic input model that
+doubles as its JSON schema, and an async ``run``. The registry turns tools
+into API definitions and turns ``tool_use`` blocks into ``tool_result``
+blocks. Every parsed input is validated before ``run``; a tool that is
+unknown, gets invalid input or raises yields an ``is_error`` result instead.
+"""
+
+import json
+import logging
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, ClassVar, Protocol
+
+from pydantic import BaseModel, ValidationError
+
+from app.core.ports import ContentBlock
+
+logger = logging.getLogger(__name__)
+
+TOOL_FAILED = "The tool failed. Do not retry it with the same input."
+
+
+class Tool(Protocol):
+    """One client tool. ``run`` returns a JSON-serializable value."""
+
+    name: str
+    description: str
+    input_model: ClassVar[type[BaseModel]]
+
+    async def run(self, tool_input: Any) -> Any: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ToolOutcome:
+    """The result of one ``tool_use``: the stored block and what the Trace shows."""
+
+    block: ContentBlock
+    content: Any
+    is_error: bool
+
+
+class ToolRegistry:
+    """Tools by name, in registration order."""
+
+    def __init__(self, tools: Iterable[Tool] = ()) -> None:
+        self._tools: dict[str, Tool] = {}
+        for tool in tools:
+            if tool.name in self._tools:
+                raise ValueError(f"Tool {tool.name!r} is registered twice")
+            self._tools[tool.name] = tool
+
+    def definitions(self) -> list[dict[str, Any]]:
+        """API tool definitions. ``eager_input_streaming`` streams inputs
+        unbuffered, which is why ``execute`` validates every input itself."""
+        return [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "input_schema": tool.input_model.model_json_schema(),
+                "eager_input_streaming": True,
+            }
+            for tool in self._tools.values()
+        ]
+
+    async def execute(self, block: ContentBlock) -> ToolOutcome:
+        """Run one ``tool_use`` block. Never raises."""
+        tool_use_id: str = block["id"]
+        tool = self._tools.get(block["name"])
+        if tool is None:
+            return _error(tool_use_id, f"Unknown tool {block['name']!r}.")
+        try:
+            parsed = tool.input_model.model_validate(block.get("input") or {})
+        except ValidationError as exc:
+            # Field paths and messages only: the input itself is not echoed.
+            problems = "; ".join(
+                f"{'.'.join(str(p) for p in e['loc']) or 'input'}: {e['msg']}"
+                for e in exc.errors()
+            )
+            return _error(tool_use_id, f"Invalid input. {problems}")
+        try:
+            result = await tool.run(parsed)
+        except Exception:
+            logger.exception("Tool %s failed", tool.name)
+            return _error(tool_use_id, TOOL_FAILED)
+        return ToolOutcome(
+            block={
+                "type": "tool_result",
+                "tool_use_id": tool_use_id,
+                "content": [{"type": "text", "text": json.dumps(result)}],
+            },
+            content=result,
+            is_error=False,
+        )
+
+
+def _error(tool_use_id: str, message: str) -> ToolOutcome:
+    return ToolOutcome(
+        block={
+            "type": "tool_result",
+            "tool_use_id": tool_use_id,
+            "content": [{"type": "text", "text": message}],
+            "is_error": True,
+        },
+        content=message,
+        is_error=True,
+    )

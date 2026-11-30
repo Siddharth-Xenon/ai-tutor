@@ -31,6 +31,8 @@ class ModelRequest:
     system: str
     messages: Sequence[ApiMessage]
     max_tokens: int
+    tools: Sequence[dict[str, Any]] = ()
+    """Tool definitions, sent as given. Never paired with ``tool_choice``."""
 
 
 @dataclass(frozen=True, slots=True)

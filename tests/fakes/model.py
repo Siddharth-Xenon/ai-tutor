@@ -2,8 +2,15 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from typing import Any
 
-from app.core.ports import ModelRequest, ModelResponse, ModelStreamEvent, TextDelta
+from app.core.ports import (
+    ContentBlock,
+    ModelRequest,
+    ModelResponse,
+    ModelStreamEvent,
+    TextDelta,
+)
 
 DEFAULT_USAGE: dict[str, int] = {
     "input_tokens": 1200,
@@ -14,14 +21,26 @@ DEFAULT_USAGE: dict[str, int] = {
 
 
 @dataclass(slots=True)
+class ToolCall:
+    """One scripted ``tool_use`` block."""
+
+    name: str
+    input: dict[str, Any]
+    id: str = ""
+
+
+@dataclass(slots=True)
 class ScriptedReply:
-    """One scripted response: its text, streamed in ``chunks`` pieces."""
+    """One scripted response: its text, streamed in ``chunks`` pieces, then any
+    tool calls. ``stop_reason`` defaults to ``tool_use`` when there are calls."""
 
     text: str
-    stop_reason: str = "end_turn"
+    stop_reason: str | None = None
     usage: dict[str, int] = field(default_factory=lambda: dict(DEFAULT_USAGE))
     chunks: int = 3
     error: Exception | None = None
+    tool_calls: list[ToolCall] = field(default_factory=list[ToolCall])
+    thinking: str = "Plan the reply."
 
 
 class ScriptedModelClient:
@@ -30,6 +49,7 @@ class ScriptedModelClient:
     def __init__(self, replies: list[ScriptedReply] | None = None) -> None:
         self._replies = list(replies or [])
         self.requests: list[ModelRequest] = []
+        self._ids = 0
 
     def script(self, *replies: ScriptedReply) -> None:
         self._replies.extend(replies)
@@ -44,12 +64,25 @@ class ScriptedModelClient:
         step = max(1, -(-len(reply.text) // reply.chunks))
         for start in range(0, len(reply.text), step):
             yield TextDelta(reply.text[start : start + step])
+        content: list[ContentBlock] = [
+            {"type": "thinking", "thinking": reply.thinking, "signature": "x"},
+        ]
+        if reply.text:
+            content.append({"type": "text", "text": reply.text})
+        for call in reply.tool_calls:
+            self._ids += 1
+            content.append(
+                {
+                    "type": "tool_use",
+                    "id": call.id or f"toolu_{self._ids:02d}",
+                    "name": call.name,
+                    "input": call.input,
+                }
+            )
+        stop = reply.stop_reason or ("tool_use" if reply.tool_calls else "end_turn")
         yield ModelResponse(
             model=request.model,
-            content=[
-                {"type": "thinking", "thinking": "Plan the reply.", "signature": "x"},
-                {"type": "text", "text": reply.text},
-            ],
-            stop_reason=reply.stop_reason,
+            content=content,
+            stop_reason=stop,
             usage=dict(reply.usage),
         )

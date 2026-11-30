@@ -1,7 +1,11 @@
-"""The Tutor's prompt and settings."""
+"""The Tutor's prompt and AgentSpec."""
 
 from functools import cache
 from pathlib import Path
+
+from app.core.config import Settings
+from app.services.agent.spec import AgentSpec
+from app.services.agent.tool import ToolRegistry
 
 _PROMPTS = Path(__file__).resolve().parents[2] / "prompts"
 
@@ -11,3 +15,15 @@ def load_prompt(name: str) -> str:
     """Read ``app/prompts/<name>.md`` once. The text must stay byte-stable so
     the cached system prompt keeps hitting."""
     return (_PROMPTS / f"{name}.md").read_text(encoding="utf-8")
+
+
+def tutor_spec(settings: Settings, tools: ToolRegistry) -> AgentSpec:
+    return AgentSpec(
+        name="tutor",
+        system=load_prompt("tutor"),
+        model=settings.tutor_model,
+        effort=settings.tutor_effort,
+        max_tokens=settings.tutor_max_tokens,
+        max_tool_rounds=settings.tutor_max_tool_rounds,
+        tools=tools,
+    )

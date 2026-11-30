@@ -1,12 +1,15 @@
 """Concept and LearningEvent. Mastery changes only through Learning Events."""
 
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.utils.clock import utc_now
+
+type Mastery = Literal["unseen", "introduced", "practicing", "mastered"]
 
 
 class Concept(Base):
@@ -16,7 +19,7 @@ class Concept(Base):
 
     key: Mapped[str] = mapped_column(String(200), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(200))
-    mastery: Mapped[str] = mapped_column(String(16), default="unseen")
+    mastery: Mapped[Mastery] = mapped_column(String(16), default="unseen")
     streak: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now

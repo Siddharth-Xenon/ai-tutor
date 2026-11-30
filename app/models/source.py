@@ -1,12 +1,15 @@
 """Source and Chunk: an uploaded PDF and the heading-aware pieces cut from it."""
 
 from datetime import datetime
+from typing import Literal
 
 from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.utils.clock import utc_now
+
+type SourceStatus = Literal["processing", "ready", "failed"]
 
 
 class Source(Base):
@@ -21,7 +24,7 @@ class Source(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     filename: Mapped[str] = mapped_column(String(255))
     sha256: Mapped[str] = mapped_column(String(64), unique=True)
-    status: Mapped[str] = mapped_column(String(16), index=True)
+    status: Mapped[SourceStatus] = mapped_column(String(16), index=True)
     error: Mapped[str | None] = mapped_column(Text, default=None)
     page_count: Mapped[int | None] = mapped_column(Integer, default=None)
     skipped_pages: Mapped[list[int]] = mapped_column(JSON, default=list)

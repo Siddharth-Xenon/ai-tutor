@@ -4,16 +4,17 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from app.core.database import Database
 from app.core.exceptions import ConversationNotFoundError
 from app.core.ports import ApiMessage
 from app.models.agent_run import AgentRun
-from app.models.conversation import Conversation, Message
+from app.models.conversation import Conversation, Message, ReplyNotice
 from app.repositories.agent_runs import AgentRunRepository
 from app.repositories.conversations import ConversationRepository
 from app.repositories.quizzes import PendingQuizRepository
+from app.services.agent.events import NoticeKind
 from app.services.agent.usage import (
     RequestMetadata,
     UsageTotals,
@@ -113,6 +114,20 @@ class AgentRunView:
 
 
 @dataclass(frozen=True, slots=True)
+class NoticeView:
+    """A recorded notice: why a reply ended, after which stored message."""
+
+    after_message_id: int
+    kind: NoticeKind
+
+    @classmethod
+    def of(cls, row: ReplyNotice) -> NoticeView:
+        # The column is a plain string (models import no service types); only
+        # ``TutorTurn._record_notice`` writes it, with a ``NoticeKind``.
+        return cls(row.after_message_id, cast(NoticeKind, row.kind))
+
+
+@dataclass(frozen=True, slots=True)
 class ReplyView:
     """One reply as the Trace shows it, built here so reload is tested.
 
@@ -134,7 +149,7 @@ class ReplyView:
     runs: list[str]
     tutor: UsageTotals
     totals: UsageTotals
-    notice: str | None
+    notice: NoticeKind | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,14 +167,14 @@ def group_replies(
     messages: Sequence[StoredMessage],
     runs: Sequence[AgentRunView],
     pending_held: list[dict[str, Any]] | None = None,
-    notices: Sequence[tuple[int, str]] = (),
+    notices: Sequence[NoticeView] = (),
 ) -> list[ReplyView]:
     """Group stored messages into replies (see ``ReplyView``).
 
-    ``notices`` are ``(after_message_id, kind)`` pairs. A reply takes the last
-    one recorded after one of its messages, unless a later response in the
-    reply superseded it (a Retry after Stop): the notice says why the reply
-    ended. A repair message stored after it does not count.
+    A reply takes the last of ``notices`` recorded after one of its messages,
+    unless a later response in the reply superseded it (a Retry after Stop):
+    the notice says why the reply ended. A repair message stored after it
+    does not count.
     """
     quizzes = {
         b["id"]
@@ -229,12 +244,14 @@ def group_replies(
         ids = {s.id for s in steps}
         if opener is not None:
             ids.add(opener.id)
-        notice = next(
+        notice: NoticeKind | None = next(
             (
-                kind
-                for after, kind in reversed(notices)
-                if after in ids
-                and not any(s.role == "assistant" and s.id > after for s in steps)
+                n.kind
+                for n in reversed(notices)
+                if n.after_message_id in ids
+                and not any(
+                    s.role == "assistant" and s.id > n.after_message_id for s in steps
+                )
             ),
             None,
         )
@@ -295,8 +312,7 @@ class ConversationService:
             ]
             pending = await PendingQuizRepository(session).get(conversation_id)
             notices = [
-                (n.after_message_id, n.kind)
-                for n in await repository.notices(conversation_id)
+                NoticeView.of(n) for n in await repository.notices(conversation_id)
             ]
             replies = group_replies(
                 messages, runs, pending.held_results if pending else None, notices

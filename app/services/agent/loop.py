@@ -56,6 +56,7 @@ from app.services.agent.calls import AgentRunStore, ToolCall, current_call
 from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
+    NoticeKind,
     PausedEvent,
     RunStatus,
     ServerToolEvent,
@@ -87,7 +88,7 @@ class Notice:
     """What a Subagent run that ends on this notice is stored as."""
 
 
-NOTICES: dict[str, Notice] = {
+NOTICES: dict[NoticeKind, Notice] = {
     "max_tokens": Notice(
         "The reply was cut off because it reached the length limit.", "failed"
     ),

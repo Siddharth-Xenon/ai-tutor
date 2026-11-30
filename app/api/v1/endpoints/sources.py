@@ -2,8 +2,8 @@
 
 from fastapi import APIRouter, BackgroundTasks, UploadFile, status
 
-from app.api.deps import ContainerDep, IngestionDep, SettingsDep
-from app.core.exceptions import DemoReadOnlyError, UploadTooLargeError
+from app.api.deps import IngestionDep, SettingsDep, WritableIngestionDep
+from app.core.exceptions import UploadTooLargeError
 from app.schemas.source import SourceOut
 
 router = APIRouter(prefix="/sources", tags=["sources"])
@@ -13,17 +13,15 @@ router = APIRouter(prefix="/sources", tags=["sources"])
 async def upload_source(
     file: UploadFile,
     background: BackgroundTasks,
-    ingestion: IngestionDep,
+    ingestion: WritableIngestionDep,
     settings: SettingsDep,
-    container: ContainerDep,
 ) -> SourceOut:
     """Register the upload and return at once; ingestion runs after the response.
 
     Re-uploading known content returns the existing Source; a ``failed`` one
-    is retried in place. Demo mode: 403, nothing is stored.
+    is retried in place. Demo mode: 403 (``WritableIngestionDep``), nothing
+    is stored.
     """
-    if container.demo is not None:
-        raise DemoReadOnlyError()
     data = await file.read(settings.upload_max_bytes + 1)
     if len(data) > settings.upload_max_bytes:
         raise UploadTooLargeError(settings.upload_max_bytes)

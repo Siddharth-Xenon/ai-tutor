@@ -193,7 +193,7 @@ class IngestionService:
         async with self._database.unit_of_work() as session:
             outdated = await SourceRepository(
                 session
-            ).ready_sources_chunked_by_other_than(CHUNKER_VERSION)
+            ).ready_sources_with_outdated_chunks(CHUNKER_VERSION)
             targets = [(row.id, row.sha256) for row in outdated]
         for source_id, sha256 in targets:
             pages = await self._extractor.extract(str(self._path(sha256)))

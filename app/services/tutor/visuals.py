@@ -11,7 +11,7 @@ built, for the live stream and for stored Conversations alike.
 
 from collections.abc import Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -138,7 +138,11 @@ class CheckVisualInput(BaseModel):
     )
 
 
-class SubmitVisualInput(BaseModel):
+class SubmittedVisual(BaseModel):
+    """A ``submit_visual`` input's shape, without the syntax check: how a
+    Visual that already passed it is read back. A stored Visual is not checked
+    again, so a stricter grammar later never drops one already accepted."""
+
     title: str = Field(
         min_length=1,
         max_length=120,
@@ -163,6 +167,10 @@ class SubmitVisualInput(BaseModel):
             "<script>, no external resources."
         ),
     )
+
+
+class SubmitVisualInput(SubmittedVisual):
+    """``submit_visual``'s input: the shape, and HTML that passes the check."""
 
     @field_validator("html")
     @classmethod
@@ -247,7 +255,7 @@ class Visual:
     document: str
 
     @classmethod
-    def of(cls, tool_use_id: str, submitted: SubmitVisualInput) -> Visual:
+    def of(cls, tool_use_id: str, submitted: SubmittedVisual) -> Visual:
         return cls(
             tool_use_id,
             submitted.title,
@@ -256,20 +264,24 @@ class Visual:
         )
 
     def trace(self) -> dict[str, str]:
-        """The streamed ``visualize`` result: the Visual, never sent to a model."""
-        return {
-            "title": self.title,
-            "caption": self.caption,
-            "document": self.document,
-        }
+        """The streamed ``visualize`` result: the Visual, never sent to a
+        model. The result event already carries ``tool_use_id``."""
+        visual = asdict(self)
+        del visual["tool_use_id"]
+        return visual
 
 
 def stored_visual(
     tool_use_id: str, messages: Sequence[dict[str, Any]]
 ) -> Visual | None:
     """The Visual a completed Visualizer run submitted, from its stored
-    messages: the last valid ``submit_visual`` in its last response, as
-    ``SubagentRunner`` picks its result. None when there is none."""
+    messages: the last ``submit_visual`` in its last response, as
+    ``SubagentRunner`` picks its result. None when there is none.
+
+    Only the shape is read: the syntax check ran when the run accepted the
+    Visual, and a stricter grammar later must not drop it. A failed submit
+    after the accepted one in the same response would be misread; the
+    Visualizer submits once per response, so that case is accepted."""
     last = next((m for m in reversed(messages) if m.get("role") == "assistant"), None)
     if last is None:
         return None
@@ -278,7 +290,7 @@ def stored_visual(
         if block.get("type") != "tool_use" or block.get("name") != SUBMIT_VISUAL:
             continue
         try:
-            submitted = SubmitVisualInput.model_validate(block.get("input") or {})
+            submitted = SubmittedVisual.model_validate(block.get("input") or {})
         except ValidationError:
             continue
         return Visual.of(tool_use_id, submitted)

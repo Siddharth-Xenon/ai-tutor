@@ -7,6 +7,7 @@ this catches syntax errors only, never runtime ones (ADR-0010).
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import tree_sitter_html
 import tree_sitter_javascript
@@ -33,7 +34,16 @@ class SyntaxIssue:
 
 
 def check_html_syntax(html: str) -> list[SyntaxIssue]:
-    """Return every syntax error in ``html`` in page order, or ``[]``."""
+    """Return every syntax error in ``html`` in page order, or ``[]``.
+
+    Pure, so results are cached: one page is often checked several times in a
+    row (a draft, then its submit, which the loop, the runner and the registry
+    each validate), and each check after the first is a lookup."""
+    return list(_check(html))
+
+
+@lru_cache(maxsize=16)
+def _check(html: str) -> tuple[SyntaxIssue, ...]:
     source = html.encode("utf-8")
     document = Parser(_HTML).parse(source).root_node
 
@@ -50,10 +60,10 @@ def check_html_syntax(html: str) -> list[SyntaxIssue]:
         )
 
     errors.sort(key=lambda error: error[0])
-    return [
+    return tuple(
         _issue(source, offset, _message(language, node))
         for offset, language, node in errors
-    ]
+    )
 
 
 def _error_nodes(root: Node) -> list[Node]:

@@ -182,6 +182,29 @@ async def test_a_reloaded_conversation_holds_the_visual_and_mastery_is_unchanged
         assert conn.execute("SELECT key, mastery FROM concepts").fetchall() == []
 
 
+async def test_a_stored_visual_loads_without_a_new_syntax_check(
+    client: httpx.AsyncClient, model: ScriptedModelClient, settings: Settings
+) -> None:
+    # Accepted once, a Visual stays: a stricter check later must not drop it.
+    model.script(
+        ScriptedReply("Here it is.", tool_calls=[visualize()]),
+        ScriptedReply("", tool_calls=[submit_visual()]),
+        ScriptedReply("Try the slider."),
+    )
+    cid, _ = await converse(client, "Show me projectile range")
+    db = settings.database_url.removeprefix("sqlite+aiosqlite:///")
+    with sqlite3.connect(db) as conn:
+        (raw,) = conn.execute("SELECT messages FROM agent_runs").fetchone()
+        stored = raw.replace("oninput = () => {};", "oninput = () => {};}")
+        assert stored != raw
+        conn.execute("UPDATE agent_runs SET messages = ?", (stored,))
+
+    detail = (await client.get(f"{API}/{cid}")).json()
+
+    (visual,) = detail["visuals"]
+    assert "oninput = () => {};}" in visual["document"]
+
+
 @pytest.mark.parametrize(
     "call",
     [visualize(concept="  "), visualize(idea=""), visualize(interaction="x" * 501)],

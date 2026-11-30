@@ -7,6 +7,8 @@ later turn. The Visual itself, framed by ``frame_document``, is the streamed
 Trace payload, and stays stored in the Visualizer's run.
 """
 
+import asyncio
+from dataclasses import asdict
 from typing import Any, ClassVar
 
 from pydantic import BaseModel
@@ -22,6 +24,7 @@ from app.services.tutor.visuals import (
     SUBMIT_VISUAL,
     VISUALIZE,
     CheckVisualInput,
+    SubmittedVisual,
     SubmitVisualInput,
     Visual,
     VisualizeInput,
@@ -59,15 +62,11 @@ class CheckVisual:
         """The Visualizer reads the errors as text; the Trace keeps them as
         ``{"errors": [{line, column, message}]}``, empty when there are none."""
         assert isinstance(tool_input, CheckVisualInput)
-        issues = check_html_syntax(tool_input.html)
+        # Parsing a large page takes a while; keep it off the event loop.
+        issues = await asyncio.to_thread(check_html_syntax, tool_input.html)
         return BlockResult(
             blocks=[{"type": "text", "text": describe_issues(issues)}],
-            trace={
-                "errors": [
-                    {"line": i.line, "column": i.column, "message": i.message}
-                    for i in issues
-                ]
-            },
+            trace={"errors": [asdict(i) for i in issues]},
         )
 
 
@@ -126,7 +125,9 @@ class Visualize:
             call.emit(event)
         if status != "completed" or result is None:
             raise ToolError(VISUALIZE_FAILED.format(status=status))
-        visual = Visual.of(call.tool_use_id, SubmitVisualInput.model_validate(result))
+        # The runner keeps only a submit that passed the syntax check, so the
+        # result is read for its shape and not checked again.
+        visual = Visual.of(call.tool_use_id, SubmittedVisual.model_validate(result))
         return BlockResult(
             blocks=[
                 {

@@ -222,9 +222,12 @@ async def test_stop_during_grading_cancels_the_run_and_keeps_the_quiz_pending(
     with pytest.raises(asyncio.CancelledError):
         await request
 
-    after = (await client.get(f"{API}/{cid}")).json()
+    response = await client.get(f"{API}/{cid}")
+    after = response.json()
     assert after["pending_quiz"]["tool_use_id"] == tool_use_id
     assert [r["status"] for r in after["agent_runs"]] == ["cancelled"]
+    # The Grader's brief holds the reference answer, which could be submitted.
+    assert REFERENCE not in response.text
 
 
 async def test_free_text_on_an_options_only_question_is_rejected(

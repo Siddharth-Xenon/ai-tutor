@@ -163,6 +163,14 @@ class ConversationService:
             messages = [
                 replace(m, content=c) for m, c in zip(messages, contents, strict=True)
             ]
+            # A Grader run under the pending Quiz opens with a brief that holds
+            # the reference answer, so its messages are withheld too.
+            runs = [
+                replace(r, messages=[])
+                if r.parent_tool_use_id == pending.tool_use_id
+                else r
+                for r in runs
+            ]
             view = PendingQuizView(pending.tool_use_id, redact(pending.quiz))
             return ConversationDetail(
                 row.id, row.title, row.created_at, messages, view, runs

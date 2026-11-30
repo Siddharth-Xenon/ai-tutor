@@ -100,7 +100,8 @@ ai_tutor/
 │   ├── fakes/                     # One fake per port
 │   ├── api/                       # Seam 1: real app through the container, fakes at the ports
 │   ├── contracts/                 # Seam 2: one suite per port, fake and real client
-│   └── unit/                      # Seam 3: pure functions with input tables
+│   ├── unit/                      # Seam 3: pure functions with input tables
+│   └── browser/                   # The real app served to headless Chromium (Playwright)
 ├── data/                          # tutor.db and uploaded PDFs (gitignored)
 └── docs/
 ```

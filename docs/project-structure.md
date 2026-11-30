@@ -28,7 +28,7 @@ ai_tutor/
 │   │
 │   ├── models/                    # SQLAlchemy ORM entities, one file per table group
 │   │   ├── conversation.py        # Conversation, Message (content blocks as JSON, usage beside them), ReplyNotice
-│   │   ├── agent_run.py           # AgentRun (Researcher and Grader runs)
+│   │   ├── agent_run.py           # AgentRun (Researcher, Grader and Visualizer runs)
 │   │   ├── quiz.py                # PendingQuiz: a Tutor run paused on ask_quiz
 │   │   ├── concept.py             # Concept (with its Mastery), LearningEvent
 │   │   └── source.py              # Source, Chunk
@@ -61,10 +61,11 @@ ai_tutor/
 │   │   │   ├── tracing.py         # NoopTracer, current_span, run summaries for spans (ADR-0008)
 │   │   │   └── usage.py           # Usage, timings, cost from the price table
 │   │   │
-│   │   ├── tutor/                 # The Tutor and the Researcher, built on services/agent
-│   │   │   ├── specs.py           # Tutor and Researcher AgentSpecs (web search included, ADR-0009)
-│   │   │   ├── tools/             # search_sources.py, research.py, mark_explained.py
+│   │   ├── tutor/                 # The Tutor, Researcher and Visualizer, built on services/agent
+│   │   │   ├── specs.py           # Tutor, Researcher and Visualizer AgentSpecs (web search included, ADR-0009)
+│   │   │   ├── tools/             # search_sources.py, research.py, visualize.py, mark_explained.py
 │   │   │   ├── quiz.py            # ask_quiz (the pause tool) and the answer-key redaction while a Quiz is pending
+│   │   │   ├── visuals.py         # A Visual: submit_visual input, the framed page (CSP + base styles), one per reply
 │   │   │   ├── context.py         # The context message: Concepts, Mastery, Source titles; folded into a user turn
 │   │   │   ├── turn.py            # TutorTurn: send, retry, answer a Quiz; tail repair, context, loop, persistence
 │   │   │   ├── conversations.py   # Create, list and reopen Conversations; group stored rows into replies for the Trace
@@ -92,10 +93,11 @@ ai_tutor/
 │   │   ├── langfuse_tracer.py     # Tracer (ADR-0008)
 │   │   └── pymupdf_extractor.py   # Extractor
 │   │
-│   ├── prompts/                   # tutor.md, researcher.md, grader.md
+│   ├── prompts/                   # tutor.md, researcher.md, grader.md, visualizer.md
 │   ├── utils/                     # Helpers with no domain knowledge
 │   │   ├── clock.py               # utc_now(): the clock every stored timestamp reads
 │   │   ├── counts.py              # add_counts(): sum counters such as token usage
+│   │   ├── html_syntax.py         # check_html_syntax(): tree-sitter HTML and inline-JS syntax errors
 │   │   ├── prompts.py             # load_prompt()
 │   │   └── shield.py              # finish_shielded(): writes that must land while their caller is cancelled
 │   └── static/                    # Vanilla-JS UI (index.html, app.js, style.css), no build step, served by FastAPI
@@ -117,7 +119,8 @@ ai_tutor/
 │   ├── fakes/                     # Fakes for the ports: model, vectors (Embedder + VectorStore), extractor, tracer
 │   ├── api/                       # Seam 1: real app through the container, fakes at the ports
 │   ├── contracts/                 # Seam 2: one suite per port, fake and real client (real ones marked integration)
-│   └── unit/                      # Seam 3: pure functions with input tables
+│   ├── unit/                      # Seam 3: pure functions with input tables
+│   └── browser/                   # The real app served to headless Chromium (Playwright, marker browser)
 ├── data/                          # tutor.db, demo.db and uploaded PDFs (gitignored)
 └── docs/                          # adr/, spikes/, agents/ and this file
 ```

@@ -1,10 +1,24 @@
 // Bare UI: Conversation sidebar + streaming chat pane. No build step.
 const api = "/api/v1/conversations";
 const list = document.getElementById("conversation-list");
-const pane = document.getElementById("messages");
+const scroller = document.getElementById("messages");
 const form = document.getElementById("composer");
 const input = document.getElementById("input");
 let currentId = null;
+
+// Each Conversation on screen gets its own thread element. A reply that is
+// still streaming keeps writing into its Conversation's thread while another
+// Conversation is shown, and that thread comes back when the User returns.
+function newThread() {
+  const thread = document.createElement("div");
+  thread.className = "thread";
+  scroller.replaceChildren(thread);
+  return thread;
+}
+let pane = newThread();
+function scrollDown(el) {
+  if (el.isConnected) scroller.scrollTop = scroller.scrollHeight;
+}
 
 const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(text));
 const visibleText = (blocks) =>
@@ -27,14 +41,110 @@ function citedText(blocks) {
   }).join("");
 }
 
-function addMessage(role, text) {
+function addMessage(role, text, thread = pane) {
   const el = document.createElement("div");
   el.className = `message ${role}`;
   if (role === "assistant") el.innerHTML = renderMarkdown(text);
   else el.textContent = text;
-  pane.appendChild(el);
-  pane.scrollTop = pane.scrollHeight;
+  thread.appendChild(el);
+  scrollDown(el);
   return el;
+}
+
+// A Visual's frame (ADR-0010): the server-framed page runs in an opaque-origin
+// sandbox, so it can't reach the API, storage or this page. Never add
+// allow-same-origin, and never pass a Visual through renderMarkdown. The card
+// and the "open larger" dialog each build their own frame here.
+function visualFrame(visual) {
+  const frame = document.createElement("iframe");
+  frame.className = "visual-frame";
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.title = visual.title;
+  frame.srcdoc = visual.document;  // a property: no attribute escaping needed
+  return frame;
+}
+
+// The framed page's error reporter posts {type: "visual-error"} once when the
+// Visual throws. Opaque-origin frames all report origin "null", so the sender
+// is matched by its window: only the frame that broke is swapped, and a frame
+// no longer on the page is ignored. The error itself goes nowhere else.
+window.addEventListener("message", (event) => {
+  if (event.data?.type !== "visual-error") return;
+  const frame = [...document.querySelectorAll("iframe.visual-frame")]
+    .find((f) => f.contentWindow === event.source);
+  if (frame) frame.replaceWith(brokenNotice());
+});
+
+function brokenNotice() {
+  const notice = document.createElement("div");
+  notice.className = "visual-broken";
+  notice.setAttribute("role", "alert");
+  notice.textContent = "This Visual broke while running. Ask the Tutor to explain the idea another way.";
+  return notice;
+}
+
+// A Visual's header (its title and one button), frame and caption: the same
+// in its card and in the "open larger" dialog.
+function fillVisual(container, visual, button, caption) {
+  const header = document.createElement("header");
+  const title = document.createElement("h4");
+  title.textContent = visual.title;
+  header.append(title, button);
+  caption.textContent = visual.caption;
+  container.append(header, visualFrame(visual), caption);
+  return container;
+}
+
+function visualButton(className, label, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.textContent = label;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+// "Open larger": a modal dialog with a fresh sandboxed frame of the same page.
+function openLarger(visual) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "visual-dialog";
+  const caption = document.createElement("p");
+  caption.className = "visual-caption";
+  const close = visualButton("visual-close", "Close", () => dialog.close());
+  fillVisual(dialog, visual, close, caption);
+  // A click on the backdrop lands on the dialog itself.
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function visualCard(visual) {
+  const card = document.createElement("figure");
+  card.className = "visual-card";
+  const larger = visualButton("visual-open", "Open larger", () => openLarger(visual));
+  return fillVisual(card, visual, larger, document.createElement("figcaption"));
+}
+
+// A Tutor reply: Markdown text segments with Visual cards between them, so
+// each card sits where the Tutor called visualize.
+function addReply() {
+  const el = addMessage("assistant", "");
+  let segment = null;
+  return {
+    el,
+    // Renders the current segment's whole text (re-run on every delta).
+    text(markdown) {
+      if (!segment) { segment = document.createElement("div"); el.append(segment); }
+      segment.innerHTML = renderMarkdown(markdown);
+    },
+    // Text after the card starts a new segment.
+    card(visual) {
+      el.append(visualCard(visual));
+      segment = null;
+      scrollDown(el);
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -59,6 +169,8 @@ function traceLine(item) {
       ? item.results.map((r) => `${r.title} <${r.url}>`).join("; ")
       : `Error: ${short(item.results)}`;
     li.textContent = `Web search ${short(item.input?.query ?? item.input)}: ${hits}`;
+  } else if (item.kind === "tool_result" && item.visual) {
+    li.textContent = `Visual: ${item.visual.title}`;  // the page itself is in the card
   } else if (item.kind === "tool_result" && Array.isArray(item.content) && item.content[0]?.source) {
     li.textContent = `Retrieved: ${item.content.map((h) => `${h.source} (${h.title}): ${h.text.slice(0, 160)}`).join(" | ")}`;
   } else if (item.kind === "tool_result") {
@@ -100,7 +212,7 @@ function totalsLabel(t) {
 }
 
 // A Subagent run nested under its parent call: its own collapsible list.
-const AGENT_NAMES = { grader: "Grader" };
+const AGENT_NAMES = { grader: "Grader", visualizer: "Visualizer" };
 function createRunGroup(agent) {
   const el = document.createElement("details");
   el.className = "subagent";
@@ -124,8 +236,9 @@ function createRunGroup(agent) {
 }
 
 // Trace items for one stored message's blocks (Tutor and Subagent alike). A
-// context message (role system) is one item, as it streams live.
-function blockItems(s) {
+// context message (role system) is one item, as it streams live. `visuals`
+// maps a visualize call's id to the Visual it made.
+function blockItems(s, visuals = new Map()) {
   const items = [];
   if (s.role === "system") return [{ kind: "context", text: visibleText(s.content) }];
   for (const b of s.content) {
@@ -136,7 +249,9 @@ function blockItems(s) {
       const results = Array.isArray(content) ? content.map((h) => ({ url: h.url, title: h.title })) : content?.error_code;
       items.push({ kind: "server_tool", input: b.input, results });
     } else if (b.type === "tool_use") items.push({ kind: "tool_call", id: b.id, name: b.name, input: b.input });
-    else if (b.type === "tool_result") items.push({ kind: "tool_result", content: resultContent(b), is_error: !!b.is_error });
+    else if (b.type === "tool_result") {
+      items.push({ kind: "tool_result", content: resultContent(b), is_error: !!b.is_error, visual: visuals.get(b.tool_use_id) });
+    }
   }
   const stop = s.request?.stop_reason;
   if (stop === "max_tokens" || stop === "refusal") items.push({ kind: "notice", notice: stop });
@@ -201,6 +316,24 @@ function resultContent(block) {
   try { return JSON.parse(text); } catch { return text; }
 }
 
+// A stored reply's text, split at each visualize call that made a Visual.
+function storedReply(steps, visuals) {
+  const reply = addReply();
+  let text = "";
+  for (const s of steps.filter((step) => step.role === "assistant")) {
+    for (const b of s.content) {
+      if (b.type === "text") text += citedText([b]);
+      const visual = b.type === "tool_use" ? visuals.get(b.id) : undefined;
+      if (!visual) continue;
+      if (text) reply.text(text);
+      reply.card(visual);
+      text = "";
+    }
+  }
+  if (text) reply.text(text);
+  return reply.el;
+}
+
 // The User's side of a Quiz: each question with its answer (the option text or
 // the free text), or the skip when `answers` is null. Live and reload share it.
 function quizAnswerText(quiz, answers) {
@@ -213,9 +346,10 @@ function quizAnswerText(quiz, answers) {
 // opened it (their text, or their Quiz answers), then its steps, the results
 // held while a Quiz was open, its nested runs, its notice and its totals. An
 // answered Quiz's Grader runs and result open the reply after the answer, as
-// they stream live.
-function renderStored(messages, runs, replies) {
+// they stream live. Each Visual sits in the reply at its visualize call.
+function renderStored(messages, runs, replies, visuals = []) {
   const byId = new Map(messages.map((m) => [m.id, m]));
+  const visualsById = new Map(visuals.map((v) => [v.tool_use_id, v]));
   const quizzes = new Map();  // ask_quiz tool_use id -> its input
   for (const m of messages.filter((m) => m.role === "assistant")) {
     for (const b of m.content) if (b.type === "tool_use" && b.name === "ask_quiz") quizzes.set(b.id, b.input);
@@ -230,7 +364,7 @@ function renderStored(messages, runs, replies) {
     } else if (opener) addMessage("user", visibleText(opener.content));
     const steps = r.steps.map((id) => byId.get(id));
     if (!steps.length && !answer && !r.notice) continue;
-    const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => citedText(s.content)).join(""));
+    const reply = storedReply(steps, visualsById);
     const trace = createTrace(reply);
     const nested = runs.filter((run) => r.runs.includes(run.id));
     const addRuns = (toolUseId) => nested.filter((run) => run.parent_tool_use_id === toolUseId)
@@ -240,7 +374,7 @@ function renderStored(messages, runs, replies) {
       trace.add({ kind: "tool_result", content: resultContent(answer), is_error: false });
     }
     for (const s of [...steps, { role: "user", content: r.held }]) {
-      for (const item of blockItems(s)) {
+      for (const item of blockItems(s, visualsById)) {
         trace.add(item);
         if (item.kind === "tool_call") addRuns(item.id);
       }
@@ -274,10 +408,22 @@ async function loadList() {
 
 async function openConversation(id) {
   currentId = id;
+  const live = streams.get(id);
+  if (live) {
+    // Still streaming: show its thread as the stream left it.
+    pane = live.thread;
+    scroller.replaceChildren(pane);
+    syncControls();
+    scrollDown(pane);
+    await loadList();
+    return;
+  }
   const conversation = await (await fetch(`${api}/${id}`)).json();
-  pane.replaceChildren();
-  renderStored(conversation.messages, conversation.agent_runs, conversation.replies);
+  if (currentId !== id) return;  // the User opened another one meanwhile
+  pane = newThread();
+  renderStored(conversation.messages, conversation.agent_runs, conversation.replies, conversation.visuals);
   showQuiz(conversation.pending_quiz);
+  syncControls();
   prefillMessage();
   await loadList();
 }
@@ -382,7 +528,7 @@ function showQuiz(pending) {
   skip.onclick = () => resolve({ skipped: true }, null);
   card.append(submit, skip);
   pane.append(card);
-  pane.scrollTop = pane.scrollHeight;
+  scrollDown(card);
 }
 
 async function newConversation() {
@@ -417,8 +563,15 @@ async function* readEvents(response) {
 // server would refuse the retry the same way.
 const sendButton = document.getElementById("send");
 const stopButton = document.getElementById("stop");
-let controller = null;
-stopButton.onclick = () => controller?.abort();
+// Conversation id -> its reply still streaming: { controller, thread }. Each
+// Conversation streams on its own; Stop and Send follow the one on screen.
+const streams = new Map();
+stopButton.onclick = () => streams.get(currentId)?.controller.abort();
+function syncControls() {
+  const streaming = streams.has(currentId);
+  stopButton.hidden = !streaming;
+  sendButton.disabled = quizLocked || streaming;
+}
 
 function showRetry(afterEl) {
   const button = document.createElement("button");
@@ -444,14 +597,17 @@ function eventItem(name, d) {
 }
 
 async function streamReply(url, body) {
-  sendButton.disabled = true;
-  stopButton.hidden = false;
-  controller = new AbortController();
-  const reply = addMessage("assistant", "");
-  let replyText = "";
+  const id = currentId;
+  const thread = pane;  // stays this Conversation's, whichever is shown
+  const controller = new AbortController();
+  streams.set(id, { controller, thread });
+  syncControls();
+  const reply = addReply();
+  let replyText = "";  // the current text segment's
+  const toolNames = new Map();  // Tutor tool_use id -> tool name
   let failed = null;
   let ended = false;
-  const trace = createTrace(reply);
+  const trace = createTrace(reply.el);
   const runs = new Map();  // run_id -> nested group; tagged events go there
   try {
     const response = await fetch(url, {
@@ -477,17 +633,26 @@ async function streamReply(url, body) {
       } else if (event.name === "subagent_end") {
         run?.end(event.data.status);
       } else if (item) {
+        if (!run && item.kind === "tool_call") toolNames.set(item.id, item.name);
+        // A Visual is what a visualize call returns when it succeeds; a
+        // reload knows the same calls from the Conversation's `visuals`.
+        if (!run && item.kind === "tool_result" && !item.is_error
+            && toolNames.get(event.data.tool_use_id) === "visualize") {
+          item.visual = item.content;
+          reply.card(item.visual);
+          replyText = "";
+        }
         (run ?? trace).add(item);
       } else if (event.name === "error") {
         // A Subagent's failure is a step in its run; the Tutor's ends the reply.
         if (run) run.add({ kind: "tool_result", content: event.data.message, is_error: true });
-        else failed = addMessage("error", event.data.message);
+        else failed = addMessage("error", event.data.message, thread);
       } else if (run) {
         // A Subagent's own text and turn end are not shown.
       } else if (event.name === "text_delta") {
         replyText += event.data.text;
-        reply.innerHTML = renderMarkdown(replyText);
-        pane.scrollTop = pane.scrollHeight;
+        reply.text(replyText);
+        scrollDown(reply.el);
       } else if (event.name === "turn_end" || event.name === "quiz_pending") {
         ended = true;  // the re-render below shows the Quiz card and locks the chat
       }
@@ -495,25 +660,27 @@ async function streamReply(url, body) {
   } catch (err) {
     if (err.name === "AbortError") trace.add({ kind: "notice", notice: "stopped" });
     else {
-      const shown = addMessage("error", err.message);
+      const shown = addMessage("error", err.message, thread);
       if (!(err.status < 500)) failed = shown;  // no status: the network failed
     }
   } finally {
     trace.finish();
     if (failed) showRetry(failed);
-    controller = null;
-    stopButton.hidden = true;
-    sendButton.disabled = quizLocked;
-    // Citations live only in the stored blocks: re-render the finished turn.
-    if (ended) await openConversation(currentId);
-    else { await loadList(); prefillMessage(); }
+    streams.delete(id);
+    if (currentId !== id) await loadList();  // finished out of sight: reopening loads it
+    else {
+      syncControls();
+      // Citations live only in the stored blocks: re-render the finished turn.
+      if (ended) await openConversation(id);
+      else { await loadList(); prefillMessage(); }
+    }
   }
 }
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text || quizLocked) return;
+  if (!text || quizLocked || streams.has(currentId)) return;
   if (!currentId) await newConversation();
   input.value = "";
   if (nextStep("message")) playback.next += 1;

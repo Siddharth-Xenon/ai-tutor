@@ -101,6 +101,12 @@ type = "forbidden"
 source_modules = ["app.services.rag"]
 forbidden_modules = ["app.services.tutor", "app.services.learning"]
 
+[[tool.importlinter.contracts]]
+name = "utils has no domain knowledge: it imports nothing from services"
+type = "forbidden"
+source_modules = ["app.utils"]
+forbidden_modules = ["app.services"]
+
 # ---------------------------------------------------------------------------
 # Pytest
 # ---------------------------------------------------------------------------
@@ -111,7 +117,10 @@ testpaths = ["tests"]
 # Cases that call a real, paid service (the model, OpenAI, Pinecone) are
 # marked integration and left out of a plain run, even with keys in .env.
 # Run them on purpose: pytest -m integration
+# Browser cases are free, so a plain run includes them; they skip where no
+# Chromium for Playwright is installed (CI). Run only them: pytest -m browser
 addopts = ["-m", "not integration"]
 markers = [
     "integration: calls a real, paid service; runs only with -m integration",
+    "browser: drives headless Chromium via Playwright; skips without a browser",
 ]

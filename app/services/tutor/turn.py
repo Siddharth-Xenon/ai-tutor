@@ -71,6 +71,7 @@ from app.services.tutor.context import (
 from app.services.tutor.conversations import api_messages, title_from_message
 from app.services.tutor.quiz import ASK_QUIZ, QuizPendingEvent, redact
 from app.services.tutor.specs import tutor_spec
+from app.services.tutor.visuals import ReplyVisual, current_reply_visual, visualized
 from app.utils.shield import finish_shielded
 
 type TutorEvent = SubagentEvent | QuizPendingEvent | ContextMessageEvent
@@ -251,7 +252,14 @@ class TutorTurn:
         context: str | None = None,
     ) -> AsyncGenerator[TutorEvent]:
         """The loop's events, with the answer key removed from the Quiz, after
-        the context message this turn stored, if any."""
+        the context message this turn stored, if any.
+
+        Each run continues a reply or starts one, so it gets the reply's
+        one-Visual gate, already claimed when the reply so far (before a Quiz
+        pause or a failure) made its ``visualize`` call. Set here, in the
+        consuming task's context, it reaches every tool call the loop gathers.
+        """
+        current_reply_visual.set(ReplyVisual(claimed=visualized(history)))
         if context is not None:
             yield ContextMessageEvent(context)
         events = self._loop.run(

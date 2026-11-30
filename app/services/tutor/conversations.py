@@ -22,6 +22,7 @@ from app.services.agent.usage import (
     totals,
 )
 from app.services.tutor.quiz import ASK_QUIZ, redact, redact_messages
+from app.services.tutor.visuals import VISUALIZER, Visual, stored_visual
 
 NEW_TITLE = "New conversation"
 TITLE_MAX = 60
@@ -160,6 +161,7 @@ class ConversationDetail:
     messages: Sequence[StoredMessage]
     pending_quiz: PendingQuizView | None
     agent_runs: Sequence[AgentRunView]
+    visuals: Sequence[Visual]
     replies: Sequence[ReplyView]
 
 
@@ -278,6 +280,17 @@ class PendingQuizView:
     quiz: Any
 
 
+def visuals_of(runs: Sequence[AgentRunView]) -> list[Visual]:
+    """The Visuals of completed Visualizer runs, in run order, so a reloaded
+    Conversation shows them without the browser parsing run messages."""
+    visuals = (
+        stored_visual(r.parent_tool_use_id, r.messages)
+        for r in runs
+        if r.agent == VISUALIZER and r.status == "completed"
+    )
+    return [v for v in visuals if v is not None]
+
+
 class ConversationService:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -310,6 +323,7 @@ class ConversationService:
                     conversation_id
                 )
             ]
+            visuals = visuals_of(runs)
             pending = await PendingQuizRepository(session).get(conversation_id)
             notices = [
                 NoticeView.of(n) for n in await repository.notices(conversation_id)
@@ -319,7 +333,14 @@ class ConversationService:
             )
             if pending is None:
                 return ConversationDetail(
-                    row.id, row.title, row.created_at, messages, None, runs, replies
+                    row.id,
+                    row.title,
+                    row.created_at,
+                    messages,
+                    None,
+                    runs,
+                    visuals,
+                    replies,
                 )
             # While the Quiz waits, its answer key stays on the server.
             contents = redact_messages(
@@ -338,5 +359,12 @@ class ConversationService:
             ]
             view = PendingQuizView(pending.tool_use_id, redact(pending.quiz))
             return ConversationDetail(
-                row.id, row.title, row.created_at, messages, view, runs, replies
+                row.id,
+                row.title,
+                row.created_at,
+                messages,
+                view,
+                runs,
+                visuals,
+                replies,
             )

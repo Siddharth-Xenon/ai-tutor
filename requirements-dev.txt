@@ -1,5 +1,7 @@
 # Everything for development (runtime + tests + tooling). One command:
 #   python -m venv .venv; .venv\Scripts\python -m pip install -r requirements-dev.txt
+# Then, once, the browser for tests/browser (they skip without it):
+#   .venv\Scripts\playwright install chromium
 -r requirements.txt
 pytest==9.2.0
 pytest-asyncio==1.5.0
@@ -7,3 +9,4 @@ httpx==0.29.0
 ruff==0.17.6
 pyright[nodejs]==1.1.414
 import-linter==2.17
+playwright==1.64.1

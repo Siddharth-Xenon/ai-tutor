@@ -21,8 +21,10 @@ from app.services.agent.tool import Tool, ToolRegistry
 from app.services.learning.explained import ExplainedRecorder
 from app.services.rag.indexing import LibraryIndex, ReindexService
 from app.services.rag.ingestion import IngestionService
+from app.services.rag.retrieval import LibrarySearch
 from app.services.tutor.conversations import ConversationService
 from app.services.tutor.tools.mark_explained import MarkExplained
+from app.services.tutor.tools.search_sources import SearchSources
 from app.services.tutor.turn import TutorTurn
 
 
@@ -86,14 +88,19 @@ def build_container(
     model = model_client or build_model_client(settings)
     pdf = extractor or build_extractor()
     store = vector_store or build_vector_store(settings)
+    vectorizer = embedder or build_embedder(settings)
     library = LibraryIndex(
-        embedder or build_embedder(settings),
+        vectorizer,
         store,
         batch_size=settings.upsert_batch_size,
         visibility_timeout_s=settings.visibility_timeout_s,
     )
     tutor_tools = ToolRegistry(
-        [MarkExplained(ExplainedRecorder(database)), *extra_tools]
+        [
+            MarkExplained(ExplainedRecorder(database)),
+            SearchSources(LibrarySearch(database, vectorizer, store)),
+            *extra_tools,
+        ]
     )
     return Container(
         settings=settings,

@@ -12,6 +12,7 @@ An AI tutor where an orchestrator agent teaches, delegates research to one subag
 
 - **Human-in-the-loop:** the Tutor's `ask_quiz` tool suspends the agent until the user answers an in-chat quiz
 - **Multi-agent orchestration:** the Tutor delegates to a Researcher subagent; the app starts a Grader subagent for free-text answers
+- **Sandboxed code generation:** the Tutor's `visualize` tool has a Visualizer subagent write an interactive page, syntax-checked before it runs in an isolated frame
 - **Crash-safe agent loop:** every Tutor and subagent run repairs tool calls left unfinished by a stop, disconnect or crash
 - **Fail-closed LLM grading:** quiz answers are graded by code or the Grader, never the Tutor, before learning progress changes
 - **RAG with page-level citations:** the Tutor's `search_sources` tool searches the user's uploaded PDFs and cites the page
@@ -33,10 +34,13 @@ flowchart TB
         TUTOR["Tutor<br/>orchestrator"]
         RES["Researcher<br/>subagent"]
         GRADER["Grader<br/>subagent"]
+        VIS["Visualizer<br/>subagent"]
     end
 
     API -->|"user message"| TUTOR
     TUTOR -->|"research tool"| RES
+    TUTOR -->|"visualize tool"| VIS
+    VIS -->|"HTML: sandboxed iframe"| UI
     TUTOR -->|"ask_quiz: run pauses"| DB
     API -->|"quiz answer: code starts grading"| GRADER
     GRADER -->|"verdict"| MASTERY["Mastery state machine<br/>(code only)"]
@@ -55,8 +59,8 @@ flowchart TB
         TRACE["Tracing<br/>Langfuse"]
     end
 
-    TUTOR & RES & GRADER -.-> MODEL
-    TUTOR & RES & GRADER -.-> TRACE
+    TUTOR & RES & GRADER & VIS -.-> MODEL
+    TUTOR & RES & GRADER & VIS -.-> TRACE
     RAG -.-> EMB & VEC & PDF
 ```
 
@@ -71,6 +75,7 @@ Pick whatever interests you. Each section opens with one line and expands for th
 | Topic | One line |
 |---|---|
 | [Agent loop](#agent-loop) | A custom loop that can pause on a tool call and resume in a later HTTP request |
+| [Visualizer](#visualizer) | Running model-written code in the browser without letting it reach anything |
 | [Observability](#observability) | Agent-aware traces and per-call cost, without putting tracing on the critical path |
 | [Reliability](#reliability) | Three failure modes most agent apps get wrong, and how this one handles them |
 | [Evaluation](#evaluation) | Three experiments, each settling one design decision |
@@ -111,6 +116,41 @@ Pick whatever interests you. Each section opens with one line and expands for th
 - **Depends on:** how many environments the same core must run in.
 - **Because:** there are three: tests need fakes, demo mode needs a replayed model with no keys, and production needs the real services.
 - **So:** everything external sits behind a port, and one factory picks the adapters. Seven [import-linter](pyproject.toml) contracts fail the build if a layer is crossed.
+
+</details>
+
+<a id="visualizer"></a>
+
+## Visualizer
+
+**When an idea is easier to see than to read, the Tutor asks a Visualizer subagent to write a small interactive page. It's model-written code, so it runs where it can't reach anything.**
+
+<p align="center">
+  <img src="docs/media/pythagores.png" alt="A Pythagorean theorem Visual inline in a Tutor reply, with sliders for the two leg lengths" width="80%">
+</p>
+
+<p align="center">▶ <a href="docs/media/token_bucket.mp4">Watch a token bucket Visual in action (MP4, 4.9 MB)</a></p>
+
+<details>
+<summary>Read more: 3 design decisions</summary>
+
+#### 1. Where model-written code runs
+
+- **Depends on:** what the generated code could reach.
+- **Because:** the app has no login, so a script on the app's own origin could call any API route, including the ones that delete the user's files.
+- **So:** every Visual renders in an `<iframe srcdoc sandbox="allow-scripts">` without `allow-same-origin`, which gives it an opaque origin with no access to the API, storage or the parent page. A CSP blocks every network load, and the app sends `frame-src 'none'` so a Visual can't navigate its frame elsewhere. A real-browser test proves the isolation.
+
+#### 2. What the Tutor sees of a Visual
+
+- **Depends on:** what each later turn pays for.
+- **Because:** conversations replay append-only, so 10–50 KB of HTML in the Tutor's history would be paid for on every later turn and churn the prompt cache.
+- **So:** the Tutor gets back only the Visual's title and a caption that names its controls, which is enough to walk the user through it. The HTML lives in the Visualizer's own stored run.
+
+#### 3. How broken code is caught
+
+- **Depends on:** whether checking a Visual should need a browser.
+- **Because:** rendering in headless Chromium would catch more, but adds a heavy dependency to the app.
+- **So:** the Visualizer has a `check_visual` tool that parses the page and every inline script with tree-sitter and reports syntax errors with line and column. It iterates until clean, and `submit_visual` rejects a page that fails the same check. Runtime errors are caught inside the frame and shown as a "this Visual broke" notice.
 
 </details>
 

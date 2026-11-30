@@ -137,6 +137,9 @@ class Settings(BaseSettings):
     # on (spike 05); Claude rejects forced tool_choice with thinking, so set
     # this false when model_base_url points at Anthropic.
     grader_force_tool: bool = True
+    # Experiment 1's model-tier arm: the same Grader on a cheaper model from
+    # the same provider (claude-haiku-5-5 when model_base_url is Anthropic).
+    grader_cheap_model: str = "deepseek-flash"
     # The Researcher Subagent, started by the Tutor's research tool.
     researcher_model: str = "deepseek-v4-pro"
     researcher_effort: str = "low"

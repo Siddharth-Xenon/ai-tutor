@@ -125,6 +125,9 @@ class TestPauseTurnCap:
         # The paused reply is the tail, so Retry can resume it later.
         roles = [m["role"] for m in await stored(client, conversation)]
         assert roles == ["user", "assistant", "assistant"]
+        # The reload shows the notice too, though no tool results are stored.
+        detail = (await client.get(f"/api/v1/conversations/{conversation}")).json()
+        assert [r["notice"] for r in detail["replies"]] == ["tool_round_cap"]
 
 
 async def test_web_results_are_stored_but_never_indexed_as_sources(

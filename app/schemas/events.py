@@ -73,6 +73,14 @@ class SubagentEndPayload(BaseModel):
     status: str
 
 
+class ContextMessagePayload(BaseModel):
+    """The context message stored for this turn: the User's state as the
+    Tutor sees it."""
+
+    run_id: str | None
+    text: str
+
+
 class UsagePayload(BaseModel):
     """One model request: tokens by bucket, timings and cost (null if unpriced)."""
 

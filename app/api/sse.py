@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from pydantic import BaseModel
 
 from app.schemas.events import (
+    ContextMessagePayload,
     ErrorPayload,
     NoticePayload,
     QuizPendingPayload,
@@ -32,6 +33,7 @@ from app.services.agent.events import (
     TurnEndEvent,
     UsageEvent,
 )
+from app.services.tutor.context import ContextMessageEvent
 from app.services.tutor.quiz import QuizPendingEvent
 from app.services.tutor.turn import TutorEvent
 
@@ -84,6 +86,8 @@ def _payload(event: TutorEvent) -> BaseModel:
         case PausedEvent():
             # The Tutor maps its pause to QuizPendingEvent, redacted, first.
             raise ValueError("A raw pause must not reach the browser")
+        case ContextMessageEvent(text=text, run_id=run_id):
+            return ContextMessagePayload(run_id=run_id, text=text)
         case QuizPendingEvent(tool_use_id=tool_use_id, quiz=quiz, run_id=run_id):
             return QuizPendingPayload(
                 run_id=run_id,

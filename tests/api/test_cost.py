@@ -94,3 +94,49 @@ async def test_usage_streams_per_request_and_sums_per_run_after_reload(
         totals["time_to_first_token_ms"] == run["requests"][0]["time_to_first_token_ms"]
     )
     assert totals["total_ms"] == sum(r["total_ms"] for r in run["requests"])
+
+
+def usage_of(totals: dict[str, Any]) -> dict[str, int]:
+    return {k: totals[k] for k in QUIZ_USAGE}
+
+
+async def test_each_reply_sums_the_tutors_requests_and_its_nested_runs(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    quiz = ScriptedReply("Quiz time.", tool_calls=[free_text_quiz()], usage=QUIZ_USAGE)
+    grade = verdict(correct=True)
+    grade.usage = GRADER_USAGE
+    model.script(quiz, grade, ScriptedReply("Well done.", usage=FINAL_USAGE))
+    cid = (await client.post(API)).json()["id"]
+    await send(client, cid, "Teach me backprop")
+    pending = (await client.get(f"{API}/{cid}")).json()["pending_quiz"]
+    await answer_text(client, cid, pending["tool_use_id"], "x")
+
+    detail = (await client.get(f"{API}/{cid}")).json()
+    asked, answered = detail["replies"]
+    (grader,) = detail["agent_runs"]
+    tutor_requests = [m["request"] for m in detail["messages"] if m["request"]]
+
+    # The reply that asked: the Tutor's one request, nothing nested.
+    assert usage_of(asked["tutor"]) == QUIZ_USAGE
+    assert asked["totals"] == asked["tutor"]
+    assert asked["tutor"]["cost_usd"] == pytest.approx(0.0044)
+    # The reply after the answer: the Grader run, then the Tutor's request.
+    assert answered["runs"] == [grader["id"]]
+    assert usage_of(answered["tutor"]) == FINAL_USAGE
+    assert answered["tutor"]["requests"] == 1
+    assert usage_of(answered["totals"]) == {
+        "input_tokens": 400,
+        "output_tokens": 450,
+        "cache_read_input_tokens": 5000,
+        "cache_creation_input_tokens": 100,
+    }
+    assert answered["totals"]["requests"] == 2
+    assert answered["totals"]["cost_usd"] == pytest.approx(0.0056)
+    # Time to first token is the reply's first request: the Grader's.
+    grader_first = grader["requests"][0]["time_to_first_token_ms"]
+    assert answered["totals"]["time_to_first_token_ms"] == grader_first
+    assert (
+        answered["tutor"]["time_to_first_token_ms"]
+        == tutor_requests[-1]["time_to_first_token_ms"]
+    )

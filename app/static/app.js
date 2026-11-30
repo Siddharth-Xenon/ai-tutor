@@ -52,6 +52,7 @@ const short = (value) => (typeof value === "string" ? value : JSON.stringify(val
 function traceLine(item) {
   const li = document.createElement("li");
   if (item.kind === "thinking") li.textContent = `Thinking: ${item.text}`;
+  else if (item.kind === "context") li.textContent = `Context message: ${item.text}`;
   else if (item.kind === "tool_call") li.textContent = `Call ${item.name} ${short(item.input)}`;
   else if (item.kind === "server_tool") {
     const hits = Array.isArray(item.results)
@@ -84,6 +85,13 @@ function addUsage(t, r) {
   t.ms += r.total_ms ?? 0;
   if (r.cost_usd != null) t.cost = (t.cost ?? 0) + r.cost_usd;
 }
+// Stored totals (UsageTotalsOut) as the server summed them, in the same shape.
+function fromTotals(t) {
+  return {
+    input: t.input_tokens, cacheRead: t.cache_read_input_tokens, cacheWrite: t.cache_creation_input_tokens,
+    output: t.output_tokens, ttft: t.requests ? t.time_to_first_token_ms : null, ms: t.total_ms, cost: t.cost_usd,
+  };
+}
 function totalsLabel(t) {
   if (t.ttft === null) return "";
   const cost = t.cost === null ? "cost n/a" : `$${t.cost.toFixed(4)}`;
@@ -101,7 +109,7 @@ function createRunGroup(agent) {
   el.append(summary, list);
   let status = "running";
   let count = 0;
-  const totals = newTotals();
+  let totals = newTotals();
   const label = () => {
     summary.textContent = `${AGENT_NAMES[agent] ?? agent} run (${status}, ${count} steps)${totalsLabel(totals)}`;
   };
@@ -111,12 +119,15 @@ function createRunGroup(agent) {
     add(item) { list.appendChild(traceLine(item)); count++; label(); },
     end(s) { status = s; label(); },
     usage(r) { addUsage(totals, r); label(); },
+    setTotals(t) { totals = fromTotals(t); label(); },
   };
 }
 
-// Trace items for one stored message's blocks (Tutor and Subagent alike).
+// Trace items for one stored message's blocks (Tutor and Subagent alike). A
+// context message (role system) is one item, as it streams live.
 function blockItems(s) {
   const items = [];
+  if (s.role === "system") return [{ kind: "context", text: visibleText(s.content) }];
   for (const b of s.content) {
     if (b.type === "thinking" && b.thinking) items.push({ kind: "thinking", text: b.thinking });
     else if (b.type === "server_tool_use") {
@@ -137,7 +148,7 @@ function blockItems(s) {
 function storedRunGroup(run) {
   const group = createRunGroup(run.agent);
   run.messages.slice(1).forEach((m) => blockItems(m).forEach((item) => group.add(item)));
-  (run.requests ?? []).forEach((r) => group.usage(r));
+  group.setTotals(run.totals);
   group.end(run.status);
   return group;
 }
@@ -147,12 +158,18 @@ function createTrace(afterEl) {
   const details = document.createElement("details");
   details.className = "trace";
   const summary = document.createElement("summary");
+  const tutorLine = document.createElement("p");
+  tutorLine.className = "run-totals";
   const list = document.createElement("ol");
-  details.append(summary, list);
+  details.append(summary, tutorLine, list);
   let count = 0;
   let notice = null;
-  const totals = newTotals();  // the whole reply, nested runs included
-  const label = () => { summary.textContent = `Trace (${count} steps)${totalsLabel(totals)}`; };
+  let totals = newTotals();  // the whole reply, nested runs included
+  let tutor = newTotals();  // the Tutor's own requests
+  const label = () => {
+    summary.textContent = `Trace (${count} steps)${totalsLabel(totals)}`;
+    tutorLine.textContent = tutor.ttft === null ? "" : `Tutor run${totalsLabel(tutor)}`;
+  };
   return {
     add(item) {
       if (count === 0) afterEl.after(details);
@@ -161,7 +178,10 @@ function createTrace(afterEl) {
       label();
       if (item.kind === "notice") notice = item.notice;
     },
-    usage(r) { addUsage(totals, r); label(); },
+    // Live: each usage event counts for the reply; the Tutor's (run_id null) for its run too.
+    usage(r) { addUsage(totals, r); if (!r.run_id) addUsage(tutor, r); label(); },
+    // Stored: the reply's sums as the server made them (ReplyOut).
+    setTotals(reply) { totals = fromTotals(reply.totals); tutor = fromTotals(reply.tutor); label(); },
     finish() {
       if (!notice) return;
       const el = document.createElement("div");
@@ -189,57 +209,44 @@ function quizAnswerText(quiz, answers) {
   return [`Quiz: ${quiz.concept}`, ...lines].join("\n");
 }
 
-// Groups stored messages into turns: a User's text message, then the reply's
-// assistant responses and tool-result messages. A Quiz answer also opens a
-// turn: it is a user message with no text block, holding the ask_quiz result
-// plus the results held while the Quiz was open. The held results streamed
-// with the reply that asked the Quiz, so they stay in its Trace; the Grader
-// runs and the Quiz result open the next reply's Trace, as they stream live.
-function renderStored(messages, runs = []) {
+// Renders each reply as the server grouped it (ReplyOut): the User's turn that
+// opened it (their text, or their Quiz answers), then its steps, the results
+// held while a Quiz was open, its nested runs, its notice and its totals. An
+// answered Quiz's Grader runs and result open the reply after the answer, as
+// they stream live.
+function renderStored(messages, runs, replies) {
+  const byId = new Map(messages.map((m) => [m.id, m]));
   const quizzes = new Map();  // ask_quiz tool_use id -> its input
   for (const m of messages.filter((m) => m.role === "assistant")) {
     for (const b of m.content) if (b.type === "tool_use" && b.name === "ask_quiz") quizzes.set(b.id, b.input);
   }
-  const quizAnswer = (m) => (m.role === "user"
-    ? m.content.find((b) => b.type === "tool_result" && !b.is_error && quizzes.has(b.tool_use_id))
-    : undefined);
-  const opensTurn = (m) => m.role === "user" && (m.content.some((b) => b.type === "text") || Boolean(quizAnswer(m)));
-  const answered = new Set(messages.map(quizAnswer).filter(Boolean).map((b) => b.tool_use_id));
-  const addRuns = (trace, toolUseId) => {
-    for (const run of runs.filter((r) => r.parent_tool_use_id === toolUseId)) {
-      trace.add({ kind: "subagent", group: storedRunGroup(run) });
-      (run.requests ?? []).forEach((r) => trace.usage(r));
-    }
-  };
-  let i = 0;
-  while (i < messages.length) {
-    const m = messages[i++];
-    const answer = quizAnswer(m);
+  for (const r of replies) {
+    const opener = byId.get(r.opened_by);
+    const answer = opener?.content.find((b) => b.type === "tool_result" && b.tool_use_id === r.quiz_tool_use_id);
     if (answer) {
       const result = resultContent(answer);
       const answers = result?.skipped ? null : (result?.questions ?? []).map((q) => q.answer);
       addMessage("user", quizAnswerText(quizzes.get(answer.tool_use_id), answers));
-    } else if (m.role === "user") addMessage("user", visibleText(m.content));
-    const steps = [];
-    while (i < messages.length && !opensTurn(messages[i])) steps.push(messages[i++]);
-    // The reply paused on a Quiz: take its held results from the answer message.
-    const pausedOn = i < messages.length ? quizAnswer(messages[i]) : undefined;
-    if (pausedOn) steps.push({ role: "user", content: messages[i].content.filter((b) => b !== pausedOn) });
-    if (!steps.length && !answer) continue;
+    } else if (opener) addMessage("user", visibleText(opener.content));
+    const steps = r.steps.map((id) => byId.get(id));
+    if (!steps.length && !answer && !r.notice) continue;
     const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => citedText(s.content)).join(""));
     const trace = createTrace(reply);
+    const nested = runs.filter((run) => r.runs.includes(run.id));
+    const addRuns = (toolUseId) => nested.filter((run) => run.parent_tool_use_id === toolUseId)
+      .forEach((run) => trace.add({ kind: "subagent", group: storedRunGroup(run) }));
     if (answer) {
-      addRuns(trace, answer.tool_use_id);
+      addRuns(answer.tool_use_id);
       trace.add({ kind: "tool_result", content: resultContent(answer), is_error: false });
     }
-    for (const s of steps) {
-      if (s.request) trace.usage(s.request);
+    for (const s of [...steps, { role: "user", content: r.held }]) {
       for (const item of blockItems(s)) {
         trace.add(item);
-        if (item.kind === "tool_call" && !answered.has(item.id)) addRuns(trace, item.id);
+        if (item.kind === "tool_call") addRuns(item.id);
       }
     }
-    if (!pausedOn && steps.at(-1)?.role === "user") trace.add({ kind: "notice", notice: "tool_round_cap" });
+    if (r.notice) trace.add({ kind: "notice", notice: r.notice });
+    trace.setTotals(r);
     trace.finish();
   }
 }
@@ -269,7 +276,7 @@ async function openConversation(id) {
   currentId = id;
   const conversation = await (await fetch(`${api}/${id}`)).json();
   pane.replaceChildren();
-  renderStored(conversation.messages, conversation.agent_runs);
+  renderStored(conversation.messages, conversation.agent_runs, conversation.replies);
   showQuiz(conversation.pending_quiz);
   prefillMessage();
   await loadList();
@@ -422,6 +429,20 @@ function showRetry(afterEl) {
   afterEl.after(button);
 }
 
+// One map from a live event to its Trace item, for the Tutor and each Subagent
+// run alike. Stored blocks become the same items (blockItems).
+function eventItem(name, d) {
+  switch (name) {
+    case "context_message": return { kind: "context", text: d.text };
+    case "thinking_summary": return { kind: "thinking", text: d.text };
+    case "tool_call": return { kind: "tool_call", id: d.id, name: d.name, input: d.input };
+    case "server_tool": return { kind: "server_tool", input: d.input, results: d.results };
+    case "tool_result": return { kind: "tool_result", content: d.content, is_error: d.is_error };
+    case "notice": return { kind: "notice", notice: d.kind };
+    default: return null;
+  }
+}
+
 async function streamReply(url, body) {
   sendButton.disabled = true;
   stopButton.hidden = false;
@@ -445,6 +466,7 @@ async function streamReply(url, body) {
     }
     for await (const event of readEvents(response)) {
       const run = event.data.run_id ? runs.get(event.data.run_id) : null;
+      const item = eventItem(event.name, event.data);
       if (event.name === "subagent_start") {
         const group = createRunGroup(event.data.agent);
         runs.set(event.data.run_id, group);
@@ -454,29 +476,18 @@ async function streamReply(url, body) {
         run?.usage(event.data);
       } else if (event.name === "subagent_end") {
         run?.end(event.data.status);
+      } else if (item) {
+        (run ?? trace).add(item);
+      } else if (event.name === "error") {
+        // A Subagent's failure is a step in its run; the Tutor's ends the reply.
+        if (run) run.add({ kind: "tool_result", content: event.data.message, is_error: true });
+        else failed = addMessage("error", event.data.message);
       } else if (run) {
-        const d = event.data;
-        if (event.name === "thinking_summary") run.add({ kind: "thinking", text: d.text });
-        else if (event.name === "tool_call") run.add({ kind: "tool_call", name: d.name, input: d.input });
-        else if (event.name === "tool_result") run.add({ kind: "tool_result", content: d.content, is_error: d.is_error });
-        else if (event.name === "notice") run.add({ kind: "notice", notice: d.kind });
-        else if (event.name === "error") run.add({ kind: "tool_result", content: d.message, is_error: true });
+        // A Subagent's own text and turn end are not shown.
       } else if (event.name === "text_delta") {
         replyText += event.data.text;
         reply.innerHTML = renderMarkdown(replyText);
         pane.scrollTop = pane.scrollHeight;
-      } else if (event.name === "thinking_summary") {
-        trace.add({ kind: "thinking", text: event.data.text });
-      } else if (event.name === "tool_call") {
-        trace.add({ kind: "tool_call", name: event.data.name, input: event.data.input });
-      } else if (event.name === "server_tool") {
-        trace.add({ kind: "server_tool", input: event.data.input, results: event.data.results });
-      } else if (event.name === "tool_result") {
-        trace.add({ kind: "tool_result", content: event.data.content, is_error: event.data.is_error });
-      } else if (event.name === "notice") {
-        trace.add({ kind: "notice", notice: event.data.kind });
-      } else if (event.name === "error") {
-        failed = addMessage("error", event.data.message);
       } else if (event.name === "turn_end" || event.name === "quiz_pending") {
         cited = true;  // the re-render below shows the Quiz card and locks the chat
       }

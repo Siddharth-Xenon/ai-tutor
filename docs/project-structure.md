@@ -24,7 +24,7 @@ ai_tutor/
 │   │
 │   ├── models/                    # SQLAlchemy ORM entities, one file per table group
 │   │   ├── conversation.py        # Conversation, Message (content blocks as JSON, usage beside them)
-│   │   ├── agent_run.py           # AgentRun (Tutor, Researcher, Grader runs)
+│   │   ├── agent_run.py           # AgentRun (Tutor, Researcher, Grader, Visualizer runs)
 │   │   ├── quiz.py                # Quiz, QuizAnswer
 │   │   ├── concept.py             # Concept, Mastery, LearningEvent
 │   │   └── source.py              # Source, Chunk (+ the FTS5 table, created in core/database.py)
@@ -53,9 +53,10 @@ ai_tutor/
 │   │   │   ├── tracing.py         # No-op tracer, current_span, run summaries for spans (ADR-0008)
 │   │   │   └── usage.py           # Usage, timings, cost from the price table
 │   │   │
-│   │   ├── tutor/                 # The Tutor and the Researcher, built on services/agent
-│   │   │   ├── specs.py           # Tutor and Researcher AgentSpecs
-│   │   │   ├── tools/             # search_sources, research, ask_quiz, mark_explained
+│   │   ├── tutor/                 # The Tutor, Researcher and Visualizer, built on services/agent
+│   │   │   ├── specs.py           # Tutor, Researcher and Visualizer AgentSpecs
+│   │   │   ├── tools/             # search_sources, research, visualize, ask_quiz, mark_explained
+│   │   │   ├── visuals.py         # A Visual: submit_visual input, the framed page (CSP + base styles)
 │   │   │   ├── context.py         # The context message: Concepts, Mastery, Source titles
 │   │   │   └── turn.py            # One Tutor turn: recovery, context message, loop, persistence, events
 │   │   │
@@ -83,7 +84,7 @@ ai_tutor/
 │   │   ├── pinecone_reranker.py   # Reranker
 │   │   └── pymupdf_extractor.py   # Extractor
 │   │
-│   ├── prompts/                   # tutor.md, researcher.md, grader.md
+│   ├── prompts/                   # tutor.md, researcher.md, grader.md, visualizer.md
 │   ├── utils/                     # Helpers with no domain knowledge (hashing, clock, ids)
 │   └── static/                    # Vanilla-JS UI, no build step, served by FastAPI
 │

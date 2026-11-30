@@ -88,10 +88,23 @@ class AgentRunOut(BaseModel):
     totals: UsageTotalsOut
 
 
+class VisualOut(BaseModel):
+    """A Visual, shown as a card at its ``visualize`` call. ``document`` is the
+    framed page for a sandboxed iframe's ``srcdoc`` (ADR-0009)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    tool_use_id: str
+    title: str
+    caption: str
+    document: str
+
+
 class ConversationDetailOut(ConversationOut):
     messages: list[MessageOut]
     pending_quiz: PendingQuizOut | None
     agent_runs: list[AgentRunOut]
+    visuals: list[VisualOut]
 
 
 class QuizAnswerIn(BaseModel):

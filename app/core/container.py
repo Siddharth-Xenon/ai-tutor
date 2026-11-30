@@ -33,10 +33,11 @@ from app.services.rag.retrieval import LibrarySearch
 from app.services.tutor.conversations import ConversationService
 from app.services.tutor.demo import DemoService
 from app.services.tutor.quiz import AskQuiz
-from app.services.tutor.specs import researcher_spec
+from app.services.tutor.specs import researcher_spec, visualizer_spec
 from app.services.tutor.tools.mark_explained import MarkExplained
 from app.services.tutor.tools.research import Research
 from app.services.tutor.tools.search_sources import SearchSources
+from app.services.tutor.tools.visualize import SubmitVisual, Visualize
 from app.services.tutor.turn import TutorTurn
 
 
@@ -157,15 +158,17 @@ def build_container(
     if demo is not None:
         # Playback: the stored result for the same query, nothing searched.
         search = RecordedTool(search, demo.recording)
-    research = Research(
-        SubagentRunner(AgentLoop(model, settings.prices, tracer)),
-        researcher_spec(settings, ToolRegistry([search])),
+    subagents = SubagentRunner(AgentLoop(model, settings.prices, tracer))
+    research = Research(subagents, researcher_spec(settings, ToolRegistry([search])))
+    visualize = Visualize(
+        subagents, visualizer_spec(settings, ToolRegistry([SubmitVisual()]))
     )
     tutor_tools = ToolRegistry(
         [
             MarkExplained(ExplainedRecorder(database)),
             search,
             research,
+            visualize,
             AskQuiz(),
             *extra_tools,
         ]

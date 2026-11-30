@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Visuals run in an opaque-origin sandbox and stay out of the Tutor's context

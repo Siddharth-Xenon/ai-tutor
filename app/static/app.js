@@ -37,6 +37,45 @@ function addMessage(role, text) {
   return el;
 }
 
+// A Visual card (ADR-0009): the server-framed page runs in an opaque-origin
+// sandbox, so it can't reach the API, storage or this page. Never add
+// allow-same-origin, and never pass a Visual through renderMarkdown.
+function visualCard(visual) {
+  const card = document.createElement("figure");
+  card.className = "visual-card";
+  const title = document.createElement("h4");
+  title.textContent = visual.title;
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.title = visual.title;
+  frame.srcdoc = visual.document;  // a property: no attribute escaping needed
+  const caption = document.createElement("figcaption");
+  caption.textContent = visual.caption;
+  card.append(title, frame, caption);
+  return card;
+}
+
+// A Tutor reply: Markdown text segments with Visual cards between them, so
+// each card sits where the Tutor called visualize.
+function addReply() {
+  const el = addMessage("assistant", "");
+  let segment = null;
+  return {
+    el,
+    // Renders the current segment's whole text (re-run on every delta).
+    text(markdown) {
+      if (!segment) { segment = document.createElement("div"); el.append(segment); }
+      segment.innerHTML = renderMarkdown(markdown);
+    },
+    // Text after the card starts a new segment.
+    card(visual) {
+      el.append(visualCard(visual));
+      segment = null;
+      pane.scrollTop = pane.scrollHeight;
+    },
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Trace: one collapsible list under each reply. Live events and stored blocks
 // both become the same items, so a reloaded Conversation looks identical.
@@ -58,6 +97,8 @@ function traceLine(item) {
       ? item.results.map((r) => `${r.title} <${r.url}>`).join("; ")
       : `Error: ${short(item.results)}`;
     li.textContent = `Web search ${short(item.input?.query ?? item.input)}: ${hits}`;
+  } else if (item.kind === "tool_result" && item.content?.document !== undefined) {
+    li.textContent = `Visual: ${item.content.title}`;  // the page itself is in the card
   } else if (item.kind === "tool_result" && Array.isArray(item.content) && item.content[0]?.source) {
     li.textContent = `Retrieved: ${item.content.map((h) => `${h.source} (${h.title}): ${h.text.slice(0, 160)}`).join(" | ")}`;
   } else if (item.kind === "tool_result") {
@@ -92,7 +133,7 @@ function totalsLabel(t) {
 }
 
 // A Subagent run nested under its parent call: its own collapsible list.
-const AGENT_NAMES = { grader: "Grader" };
+const AGENT_NAMES = { grader: "Grader", visualizer: "Visualizer" };
 function createRunGroup(agent) {
   const el = document.createElement("details");
   el.className = "subagent";
@@ -181,9 +222,28 @@ function resultContent(block) {
   try { return JSON.parse(text); } catch { return text; }
 }
 
+// A stored reply's text, split at each visualize call that made a Visual.
+function storedReply(steps, visuals) {
+  const reply = addReply();
+  let text = "";
+  for (const s of steps.filter((step) => step.role === "assistant")) {
+    for (const b of s.content) {
+      if (b.type === "text") text += citedText([b]);
+      const visual = b.type === "tool_use" ? visuals.get(b.id) : undefined;
+      if (!visual) continue;
+      if (text) reply.text(text);
+      reply.card(visual);
+      text = "";
+    }
+  }
+  if (text) reply.text(text);
+  return reply.el;
+}
+
 // Groups stored messages into turns: a User's text message, then the reply's
 // assistant responses and tool-result messages.
-function renderStored(messages, runs = []) {
+function renderStored(messages, runs = [], visuals = []) {
+  const visualsById = new Map(visuals.map((v) => [v.tool_use_id, v]));
   let i = 0;
   while (i < messages.length) {
     const m = messages[i++];
@@ -193,7 +253,7 @@ function renderStored(messages, runs = []) {
       steps.push(messages[i++]);
     }
     if (!steps.length) continue;
-    const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => citedText(s.content)).join(""));
+    const reply = storedReply(steps, visualsById);
     const trace = createTrace(reply);
     for (const s of steps) {
       if (s.request) trace.usage(s.request);
@@ -236,7 +296,7 @@ async function openConversation(id) {
   currentId = id;
   const conversation = await (await fetch(`${api}/${id}`)).json();
   pane.replaceChildren();
-  renderStored(conversation.messages, conversation.agent_runs);
+  renderStored(conversation.messages, conversation.agent_runs, conversation.visuals);
   showQuiz(conversation.pending_quiz);
   prefillMessage();
   await loadList();
@@ -388,11 +448,12 @@ async function streamReply(url, body) {
   sendButton.disabled = true;
   stopButton.hidden = false;
   controller = new AbortController();
-  const reply = addMessage("assistant", "");
-  let replyText = "";
+  const reply = addReply();
+  let replyText = "";  // the current text segment's
+  const toolNames = new Map();  // Tutor tool_use id -> tool name
   let failed = null;
   let cited = false;
-  const trace = createTrace(reply);
+  const trace = createTrace(reply.el);
   const runs = new Map();  // run_id -> nested group; tagged events go there
   try {
     const response = await fetch(url, {
@@ -422,16 +483,22 @@ async function streamReply(url, body) {
         else if (event.name === "error") run.add({ kind: "tool_result", content: d.message, is_error: true });
       } else if (event.name === "text_delta") {
         replyText += event.data.text;
-        reply.innerHTML = renderMarkdown(replyText);
+        reply.text(replyText);
         pane.scrollTop = pane.scrollHeight;
       } else if (event.name === "thinking_summary") {
         trace.add({ kind: "thinking", text: event.data.text });
       } else if (event.name === "tool_call") {
+        toolNames.set(event.data.id, event.data.name);
         trace.add({ kind: "tool_call", name: event.data.name, input: event.data.input });
       } else if (event.name === "server_tool") {
         trace.add({ kind: "server_tool", input: event.data.input, results: event.data.results });
       } else if (event.name === "tool_result") {
-        trace.add({ kind: "tool_result", content: event.data.content, is_error: event.data.is_error });
+        const d = event.data;
+        if (!d.is_error && toolNames.get(d.tool_use_id) === "visualize") {
+          reply.card(d.content);
+          replyText = "";
+        }
+        trace.add({ kind: "tool_result", content: d.content, is_error: d.is_error });
       } else if (event.name === "notice") {
         trace.add({ kind: "notice", notice: event.data.kind });
       } else if (event.name === "error") {

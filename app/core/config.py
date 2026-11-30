@@ -141,6 +141,11 @@ class Settings(BaseSettings):
     researcher_model: str = "deepseek-v4-pro"
     researcher_effort: str = "low"
     researcher_max_tokens: int = Field(default=16_000, gt=0)
+    # The Visualizer Subagent, started by the Tutor's visualize tool. Its
+    # max_tokens is the only bound on a Visual's size (ADR-0009).
+    visualizer_model: str = "deepseek-v4-pro"
+    visualizer_effort: str = "low"
+    visualizer_max_tokens: int = Field(default=16_000, gt=0)
     # Tool rounds per Subagent run.
     subagent_max_tool_rounds: int = Field(default=8, gt=0)
     context_max_concepts: int = Field(default=50, gt=0)

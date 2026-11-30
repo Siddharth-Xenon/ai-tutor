@@ -1,0 +1,134 @@
+"""Visuals: what the Visualizer submits, and the framed page the User sees.
+
+A Visual is model-written HTML, so it only ever renders inside an opaque-origin
+``<iframe sandbox="allow-scripts">`` (ADR-0009). The server, not the browser,
+wraps the model's markup in the framed document: a CSP that blocks every
+network load, then the app's base stylesheet, then the model's markup, which
+may override those styles. ``frame_document`` is the one place that wrapper is
+built, for the live stream and for stored Conversations alike.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import BaseModel, Field, ValidationError
+
+VISUALIZER = "visualizer"
+"""The Visualizer's AgentSpec name, stored as ``agent_runs.agent``."""
+
+SUBMIT_VISUAL = "submit_visual"
+"""The Visualizer's final tool: its valid input is the Visual."""
+
+
+class SubmitVisualInput(BaseModel):
+    title: str = Field(
+        min_length=1,
+        max_length=120,
+        pattern=r"\S",
+        description="A short title for the Visual.",
+    )
+    caption: str = Field(
+        min_length=1,
+        max_length=1000,
+        pattern=r"\S",
+        description=(
+            "One or two sentences naming every control and what it changes, "
+            "e.g. 'Drag the angle slider to change the launch angle.'"
+        ),
+    )
+    # No size cap: the Visualizer's max_tokens is the only bound (ADR-0009).
+    html: str = Field(
+        min_length=1,
+        pattern=r"\S",
+        description=(
+            "The Visual's body markup: vanilla HTML with inline <style> and "
+            "<script>, no external resources."
+        ),
+    )
+
+
+CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+"""Inline script and style only: every fetch, image, font and frame is blocked."""
+
+# Mirrors the app's theme (app/static/style.css) so a Visual looks native. The
+# Visualizer prompt lists these variables; keep the two in step.
+BASE_STYLESHEET = """\
+:root { color-scheme: light dark; --bg: #fff; --fg: #1d1d1f; --muted: #6e6e73;
+  --line: #e5e5ea; --accent: #2b59c3; --user: #f2f4f8; --error: #c0392b; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161618; --fg: #ececf0; --muted: #9a9aa2; --line: #2c2c31;
+    --accent: #7aa2ff; --user: #222228; --error: #ff6b5b; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 12px; font: 15px/1.5 system-ui, sans-serif;
+  background: var(--bg); color: var(--fg); }
+button, input, select, textarea { font: inherit; color: inherit; }
+"""
+
+# Everything before the model's markup, in order. The CSP meta must come first:
+# it governs only what follows it. Ticket 06's error reporter goes after the
+# stylesheet, still before the model's scripts, so it sees their errors.
+_FRAME_HEAD: tuple[str, ...] = (
+    '<meta charset="utf-8">',
+    f'<meta http-equiv="Content-Security-Policy" content="{CSP}">',
+    f"<style>\n{BASE_STYLESHEET}</style>",
+)
+
+
+def frame_document(html: str) -> str:
+    """The page an iframe's ``srcdoc`` shows: the security wrapper and base
+    styles, then ``html`` verbatim. A model page that brings its own
+    ``<!doctype>``, ``<html>`` or ``<head>`` still lands after the CSP: the
+    parser ignores the stray doctype and merges the extra tags."""
+    head = "".join(_FRAME_HEAD)
+    return f"<!doctype html><html><head>{head}</head><body>{html}</body></html>"
+
+
+@dataclass(frozen=True, slots=True)
+class Visual:
+    """A Visual as the browser renders it, keyed by the Tutor's ``visualize``
+    call so the card sits at that call's position."""
+
+    tool_use_id: str
+    title: str
+    caption: str
+    document: str
+
+    @classmethod
+    def of(cls, tool_use_id: str, submitted: SubmitVisualInput) -> Visual:
+        return cls(
+            tool_use_id,
+            submitted.title,
+            submitted.caption,
+            frame_document(submitted.html),
+        )
+
+    def trace(self) -> dict[str, str]:
+        """The streamed ``visualize`` result: the Visual, never sent to a model."""
+        return {
+            "title": self.title,
+            "caption": self.caption,
+            "document": self.document,
+        }
+
+
+def stored_visual(
+    tool_use_id: str, messages: Sequence[dict[str, Any]]
+) -> Visual | None:
+    """The Visual a completed Visualizer run submitted, from its stored
+    messages: the last valid ``submit_visual`` in its last response, as
+    ``SubagentRunner`` picks its result. None when there is none."""
+    last = next((m for m in reversed(messages) if m.get("role") == "assistant"), None)
+    if last is None:
+        return None
+    blocks: list[dict[str, Any]] = last.get("content") or []
+    for block in reversed(blocks):
+        if block.get("type") != "tool_use" or block.get("name") != SUBMIT_VISUAL:
+            continue
+        try:
+            submitted = SubmitVisualInput.model_validate(block.get("input") or {})
+        except ValidationError:
+            continue
+        return Visual.of(tool_use_id, submitted)
+    return None

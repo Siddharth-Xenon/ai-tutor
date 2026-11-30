@@ -29,7 +29,7 @@ These choices follow the Langfuse agent skill (`.claude/skills/langfuse`) and <h
 
 ## Consequences
 
-- **Tracing never fails a turn.** Port methods are synchronous and must not block or raise. The adapter logs any SDK error and falls back to a dead span. The SDK exports on a background thread, and app shutdown calls `Tracer.shutdown()` through `asyncio.to_thread` to flush. Scripts that bypass the lifespan, such as `scripts/record_demo.py`, flush it themselves.
+- **Tracing never fails a turn.** Port methods are synchronous and must not block or raise. The adapter logs any SDK error and falls back to a dead span. The SDK exports on a background thread, and app shutdown calls `Tracer.shutdown()` through `asyncio.to_thread` to flush. Scripts that drive the app in-process enter its lifespan themselves (`scripts/record_demo.py` does), so they flush the same way.
 - **Conversation content leaves the machine** when tracing is on: User messages, retrieved passages and model output. That is the point of tracing, and v1 has a single local User, so nothing is masked. Turn tracing off by removing the keys.
 - **Tests never reach Langfuse.** The API test client injects a `RecordingTracer`, so keys exported in the shell are ignored. The adapter is tested against an in-memory OpenTelemetry exporter (`tests/contracts/test_langfuse_tracer.py`). Langfuse keeps one client per public key, so each of those tests uses a fresh key.
 - **Not traced:** ingestion and reindexing (no model calls), and the eval harness's own `AgentLoop`s. The latter get a tracer only if an experiment passes one.

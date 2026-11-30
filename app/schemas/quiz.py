@@ -22,3 +22,16 @@ class QuizOut(BaseModel):
 
     concept: str
     questions: list[QuizQuestionOut]
+
+
+class PendingQuizOut(BaseModel):
+    """The Quiz waiting for an answer, without its answer key.
+
+    The one pending-Quiz shape: a Conversation's ``pending_quiz`` and the
+    ``quiz_pending`` event (which adds its ``run_id``) both use it.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    tool_use_id: str
+    quiz: QuizOut

@@ -18,6 +18,9 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+# The vector namespace that holds the User's Library (ADR-0004).
+LIBRARY_NAMESPACE = "library"
+
 # The only settings read from the environment / .env.
 CREDENTIALS: frozenset[str] = frozenset(
     {
@@ -111,6 +114,9 @@ class Settings(BaseSettings):
     pinecone_index: str = "ai-tutor"
     pinecone_cloud: str = "aws"
     pinecone_region: str = "us-east-1"
+    # The namespace the Library's vectors live in. ``scripts.record_demo``
+    # records into its own: a fresh fixture's Chunk ids would overwrite these.
+    vector_namespace: str = LIBRARY_NAMESPACE
     # Vectors per upsert request, and how long to wait for them to be queryable.
     upsert_batch_size: int = Field(default=100, gt=0)
     visibility_timeout_s: float = Field(default=60.0, gt=0)

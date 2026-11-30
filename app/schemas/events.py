@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.schemas.quiz import QuizQuestionOut
+from app.schemas.quiz import PendingQuizOut
 
 
 class TextDeltaPayload(BaseModel):
@@ -47,13 +47,11 @@ class ErrorPayload(BaseModel):
     message: str
 
 
-class QuizPendingPayload(BaseModel):
-    """The run paused on a Quiz. ``questions`` have no answer key."""
+class QuizPendingPayload(PendingQuizOut):
+    """The run paused on a Quiz: the pending Quiz, no answer key, in the shape
+    a reloaded Conversation's ``pending_quiz`` has."""
 
     run_id: str | None
-    tool_use_id: str
-    concept: str
-    questions: list[QuizQuestionOut]
 
 
 class ServerToolPayload(BaseModel):

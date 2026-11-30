@@ -8,11 +8,10 @@ import httpx
 import pytest
 from sqlalchemy import update
 
-from app.core.config import Settings
+from app.core.config import LIBRARY_NAMESPACE, Settings
 from app.core.container import Container
 from app.core.exceptions import VectorStoreError
 from app.models.source import Chunk
-from app.services.rag.indexing import LIBRARY
 from tests.api.conftest import fake_container
 from tests.fakes.extractor import fake_document
 from tests.fakes.vectors import FakeEmbedder, FakeVectorStore
@@ -46,7 +45,7 @@ async def test_ready_source_has_its_chunks_in_the_library_without_text(
     source = await upload(client)
 
     assert source["status"] == "ready"
-    library = store.namespaces[LIBRARY]
+    library = store.namespaces[LIBRARY_NAMESPACE]
     assert len(library) == source["chunk_count"] == 3
     for id_, (_vector, metadata) in library.items():
         assert set(metadata) == {"chunk_id", "source_id", "page", "content_hash"}
@@ -82,7 +81,7 @@ async def test_ready_waits_until_vectors_are_queryable(
     source = await upload(client)
 
     assert source["status"] == "ready"
-    assert len(store.namespaces[LIBRARY]) == 3
+    assert len(store.namespaces[LIBRARY_NAMESPACE]) == 3
 
 
 async def test_vectors_that_never_become_queryable_fail_the_source(
@@ -112,7 +111,7 @@ async def test_reindex_skips_unchanged_chunks_and_deletes_orphans(
     embedder: FakeEmbedder,
 ) -> None:
     await upload(client)
-    library = store.namespaces[LIBRARY]
+    library = store.namespaces[LIBRARY_NAMESPACE]
     changed = next(iter(library))
     library[changed][1]["content_hash"] = "stale"
     library["orphan"] = ([1.0] + [0.0] * 1535, {"chunk_id": "orphan"})
@@ -153,7 +152,7 @@ async def test_reindex_waits_for_new_vectors_not_the_stale_ones_they_replace(
     client: httpx.AsyncClient, settings: Settings, store: FakeVectorStore
 ) -> None:
     await upload(client)
-    library = store.namespaces[LIBRARY]
+    library = store.namespaces[LIBRARY_NAMESPACE]
     before = {id_: metadata["content_hash"] for id_, (_v, metadata) in library.items()}
     switched = fake_container(
         settings.model_copy(update={"embedding_model": "text-embedding-3-large"}),
@@ -180,7 +179,7 @@ async def test_reindex_re_chunks_sources_an_older_chunker_cut(
     # As if an older chunker had cut and indexed these Chunks differently.
     async with container.database.unit_of_work() as session:
         await session.execute(update(Chunk).values(chunker_version="0", text="old"))
-    for _vector, metadata in store.namespaces[LIBRARY].values():
+    for _vector, metadata in store.namespaces[LIBRARY_NAMESPACE].values():
         metadata["content_hash"] = "embedded from the old chunks"
     embedder.calls.clear()
 
@@ -192,5 +191,5 @@ async def test_reindex_re_chunks_sources_an_older_chunker_cut(
     embedded = [text for batch in embedder.calls for text in batch]
     assert "A closure captures variables." in embedded[0]
     assert "old" not in embedded
-    assert len(store.namespaces[LIBRARY]) == 3
+    assert len(store.namespaces[LIBRARY_NAMESPACE]) == 3
     assert (again.rechunked, again.embedded, again.skipped) == (0, 0, 3)

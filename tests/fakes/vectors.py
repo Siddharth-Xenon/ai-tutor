@@ -2,7 +2,8 @@
 
 The fake embedder hashes each lowercased word into one of the 1536 dimensions
 (a bag of words), so texts that share words score as similar under cosine.
-The fake store can lag (eventual consistency) and fail once on demand.
+The fake store can lag (eventual consistency) and fail once on demand, and
+logs each call's namespace in ``calls``.
 """
 
 import hashlib
@@ -57,6 +58,8 @@ class FakeVectorStore:
         self.fail_next: Exception | None = None
         self.lag = lag
         self.closed = False
+        self.calls: list[tuple[str, str]] = []
+        """``(method, namespace)`` of every namespaced call, in order."""
         self._pending: list[tuple[int, str, str, Entry]] = []
 
     def _maybe_fail(self) -> None:
@@ -81,6 +84,7 @@ class FakeVectorStore:
         namespace: str,
         items: Sequence[tuple[str, list[float], dict[str, Any]]],
     ) -> None:
+        self.calls.append(("upsert", namespace))
         self._maybe_fail()
         self.upsert_batches.append(len(items))
         for id_, vector, metadata in items:
@@ -90,6 +94,7 @@ class FakeVectorStore:
     async def query(
         self, namespace: str, vector: list[float], top_k: int
     ) -> list[VectorMatch]:
+        self.calls.append(("query", namespace))
         self._maybe_fail()
         self._settle()
         entries = self.namespaces.get(namespace, {})
@@ -102,17 +107,20 @@ class FakeVectorStore:
     async def fetch(
         self, namespace: str, ids: Sequence[str]
     ) -> dict[str, dict[str, Any]]:
+        self.calls.append(("fetch", namespace))
         self._maybe_fail()
         self._settle()
         entries = self.namespaces.get(namespace, {})
         return {i: dict(entries[i][1]) for i in ids if i in entries}
 
     async def list_ids(self, namespace: str) -> list[str]:
+        self.calls.append(("list_ids", namespace))
         self._maybe_fail()
         self._settle()
         return list(self.namespaces.get(namespace, {}))
 
     async def delete(self, namespace: str, ids: Sequence[str]) -> None:
+        self.calls.append(("delete", namespace))
         self._maybe_fail()
         self._settle()
         entries = self.namespaces.get(namespace, {})

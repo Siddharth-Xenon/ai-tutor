@@ -83,12 +83,14 @@ async def test_ask_quiz_pauses_the_run_and_hides_the_answer_key(
     assert "correct_index" not in body
     assert "reference_answer" not in body
     pending = events[-1][1]
-    assert pending["concept"] == "Backpropagation"
-    assert pending["questions"][0]["options"][1] == "Bayes rule"
+    assert pending["quiz"]["concept"] == "Backpropagation"
+    assert pending["quiz"]["questions"][0]["options"][1] == "Bayes rule"
 
-    # The pending Quiz survives a reload, still without the answer key.
+    # The pending Quiz survives a reload, still without the answer key, in the
+    # shape the event streamed it (less the event's run_id).
     reloaded = await detail(client, cid)
-    assert reloaded["pending_quiz"]["tool_use_id"] == pending["tool_use_id"]
+    streamed = {k: v for k, v in pending.items() if k != "run_id"}
+    assert reloaded["pending_quiz"] == streamed
     assert "correct_index" not in json.dumps(reloaded)
 
 

@@ -22,7 +22,6 @@ from app.core.ports import Embedder, VectorStore
 from app.models.source import Chunk
 from app.repositories.sources import SourceRepository
 
-LIBRARY = "library"
 NOT_SEARCHABLE = "The vectors were stored but did not become searchable in time."
 
 
@@ -42,18 +41,21 @@ def metadata_of(chunk: Chunk, embedding_model: str) -> dict[str, Any]:
 
 
 class LibraryIndex:
-    """Writes Chunks into the ``library`` namespace."""
+    """Writes Chunks into ``namespace``: the Library's (``library``), or one
+    of its own for a run that must not touch it (the demo recorder)."""
 
     def __init__(
         self,
         embedder: Embedder,
         store: VectorStore,
         *,
+        namespace: str,
         embedding_model: str,
         batch_size: int,
         visibility_timeout_s: float,
         poll_interval_s: float = 0.05,
     ) -> None:
+        self.namespace = namespace
         self._embedder = embedder
         self._store = store
         self._embedding_model = embedding_model
@@ -71,7 +73,7 @@ class LibraryIndex:
             batch = chunks[start : start + self._batch_size]
             vectors = await self._embedder.embed([c.text for c in batch])
             await self._store.upsert(
-                LIBRARY,
+                self.namespace,
                 [
                     (str(c.id), v, metadata_of(c, self._embedding_model))
                     for c, v in zip(batch, vectors, strict=True)
@@ -92,7 +94,7 @@ class LibraryIndex:
         deadline = time.monotonic() + self._timeout
         missing = {str(c.id): c for c in chunks}
         while True:
-            found = await self._store.fetch(LIBRARY, sorted(missing))
+            found = await self._store.fetch(self.namespace, sorted(missing))
             for id_, metadata in found.items():
                 if self.is_current(missing[id_], metadata):
                     del missing[id_]
@@ -103,7 +105,7 @@ class LibraryIndex:
             await asyncio.sleep(self._poll)
 
     async def remove(self, ids: Sequence[str]) -> None:
-        await self._store.delete(LIBRARY, ids)
+        await self._store.delete(self.namespace, ids)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,8 +149,8 @@ class ReindexService:
         async with self._database.unit_of_work() as session:
             chunks = await SourceRepository(session).all_ready_chunks()
         wanted = {str(c.id): c for c in chunks}
-        stored_ids = await self._store.list_ids(LIBRARY)
-        stored = await self._store.fetch(LIBRARY, stored_ids)
+        stored_ids = await self._store.list_ids(self._library.namespace)
+        stored = await self._store.fetch(self._library.namespace, stored_ids)
 
         stale = [
             c

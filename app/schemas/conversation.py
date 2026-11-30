@@ -5,7 +5,7 @@ from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.schemas.quiz import QuizOut
+from app.schemas.quiz import PendingQuizOut
 
 
 class SendMessage(BaseModel):
@@ -44,15 +44,6 @@ class MessageOut(BaseModel):
     content: list[dict[str, Any]]
     created_at: datetime
     request: RequestMetadataOut | None
-
-
-class PendingQuizOut(BaseModel):
-    """The Quiz waiting for an answer, without its answer key."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    tool_use_id: str
-    quiz: QuizOut
 
 
 class UsageTotalsOut(BaseModel):

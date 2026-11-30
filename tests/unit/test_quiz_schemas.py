@@ -56,6 +56,5 @@ def test_quiz_pending_event_has_no_answer_key() -> None:
     assert data == {
         "run_id": None,
         "tool_use_id": "toolu_1",
-        "concept": "Chain rule",
-        "questions": QUESTIONS,
+        "quiz": {"concept": "Chain rule", "questions": QUESTIONS},
     }

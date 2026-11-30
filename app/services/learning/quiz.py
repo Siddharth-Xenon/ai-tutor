@@ -9,6 +9,7 @@ the caller's one Unit of Work.
 """
 
 import json
+from dataclasses import dataclass
 from typing import Any, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import InvalidQuizAnswerError
 from app.core.ports import ContentBlock
+from app.models.concept import Mastery
 from app.models.quiz import PendingQuiz
 from app.repositories.concepts import ConceptRepository
 from app.repositories.conversations import ConversationRepository
@@ -28,6 +30,35 @@ type QuizAnswer = int | str
 """An option index, or a free-text answer."""
 
 UNGRADED = "Couldn't grade this answer"
+
+
+@dataclass(frozen=True, slots=True)
+class QuestionResult:
+    """How one answered question went, as the Tutor reads it in the Quiz
+    result. ``evidence`` is set only when the Grader graded the answer."""
+
+    answer: str
+    graded: bool
+    correct: bool | None
+    misconception: str | None
+    feedback: str
+    mastery: Mastery
+    evidence: list[dict[str, Any]] | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        """The JSON object stored in the resume message; ``evidence`` only
+        when set."""
+        out: dict[str, Any] = {
+            "answer": self.answer,
+            "graded": self.graded,
+            "correct": self.correct,
+            "misconception": self.misconception,
+            "feedback": self.feedback,
+        }
+        if self.evidence is not None:
+            out["evidence"] = self.evidence
+        out["mastery"] = self.mastery
+        return out
 
 
 class QuizQuestion(BaseModel):
@@ -94,7 +125,7 @@ async def record_answer(
     correct: bool,
     origin: str,
     tool_use_id: str,
-) -> str:
+) -> Mastery:
     """Write one ``answer`` Learning Event inside the caller's Unit of Work,
     apply the state machine, and return the Concept's new Mastery."""
     key = concept_key(name)
@@ -131,7 +162,7 @@ async def resolve_quiz(
     else:
         check_answers(quiz, answers)
         concepts = ConceptRepository(session)
-        graded: list[dict[str, Any]] = []
+        graded: list[QuestionResult] = []
         for index, (question, answer) in enumerate(
             zip(quiz.questions, answers, strict=True)
         ):
@@ -150,16 +181,16 @@ async def resolve_quiz(
                 tool_use_id=pending.tool_use_id,
             )
             graded.append(
-                {
-                    "answer": question.options[answer],
-                    "graded": True,
-                    "correct": correct,
-                    "misconception": None,
-                    "feedback": _feedback(question, correct),
-                    "mastery": mastery,
-                }
+                QuestionResult(
+                    answer=question.options[answer],
+                    graded=True,
+                    correct=correct,
+                    misconception=None,
+                    feedback=_feedback(question, correct),
+                    mastery=mastery,
+                )
             )
-        result = {"questions": graded}
+        result = {"questions": [g.to_json() for g in graded]}
     block: ContentBlock = {
         "type": "tool_result",
         "tool_use_id": pending.tool_use_id,
@@ -178,17 +209,17 @@ async def _free_text(
     pending: PendingQuiz,
     answer: str,
     verdict: GradeVerdict | None,
-) -> dict[str, Any]:
+) -> QuestionResult:
     if verdict is None:
         concept = await concepts.get(concept_key(quiz.concept))
-        return {
-            "answer": answer,
-            "graded": False,
-            "correct": None,
-            "misconception": None,
-            "feedback": UNGRADED,
-            "mastery": concept.mastery if concept else "unseen",
-        }
+        return QuestionResult(
+            answer=answer,
+            graded=False,
+            correct=None,
+            misconception=None,
+            feedback=UNGRADED,
+            mastery=concept.mastery if concept else "unseen",
+        )
     mastery = await record_answer(
         concepts,
         quiz.concept,
@@ -196,15 +227,15 @@ async def _free_text(
         origin="grader",
         tool_use_id=pending.tool_use_id,
     )
-    return {
-        "answer": answer,
-        "graded": True,
-        "correct": verdict.correct,
-        "misconception": verdict.misconception,
-        "feedback": verdict.feedback,
-        "evidence": [e.model_dump() for e in verdict.evidence],
-        "mastery": mastery,
-    }
+    return QuestionResult(
+        answer=answer,
+        graded=True,
+        correct=verdict.correct,
+        misconception=verdict.misconception,
+        feedback=verdict.feedback,
+        mastery=mastery,
+        evidence=[e.model_dump() for e in verdict.evidence],
+    )
 
 
 def _feedback(question: QuizQuestion, correct: bool) -> str:

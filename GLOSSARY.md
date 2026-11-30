@@ -22,6 +22,9 @@ The Subagent that answers a research question by searching Sources and the web, 
 **Grader**:
 The Subagent that judges a User's free-text Quiz answer, checking Sources when relevant ones exist, and reports whether it is correct and any misconception. Its verdict, not the Tutor's, is what counts toward Mastery.
 
+**Visualizer**:
+The Subagent that builds one Visual on the Tutor's request. Only the Tutor decides when a Visual is worth making. (Planned for v1.5.)
+
 **Planner**:
 The Subagent that turns a User's goal into a Mastery Path. (Planned for v2.)
 
@@ -71,6 +74,10 @@ _Avoid_: Model answer, expected answer (that is a field in the eval goldens)
 **Source**:
 A PDF the User uploaded as optional reference material the Tutor can search and cite. The Tutor otherwise teaches from its own knowledge. Web search results are not Sources.
 _Avoid_: Document, file, reference
+
+**Visual**:
+A small interactive page that shows one idea within a Concept, which the User can manipulate, such as a projectile whose launch angle a slider sets. It is teaching material, not a Learning Event, so it never changes Mastery. (Planned for v1.5.)
+_Avoid_: Visualization, diagram, widget, animation, demo (that is demo mode)
 
 **Library**:
 All the User's Sources together. Every Conversation searches the whole Library.

@@ -38,6 +38,7 @@ import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import aclosing
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app.core.config import ModelPrice
@@ -75,10 +76,24 @@ logger = logging.getLogger(__name__)
 MODEL_FAILED = "The Tutor could not reply. Try again."
 ONE_PAUSE = "Only one {name} call is allowed per response. This one was not run."
 
-NOTICES: dict[str, str] = {
-    "max_tokens": "The reply was cut off because it reached the length limit.",
-    "refusal": "The model declined to continue this reply.",
-    "tool_round_cap": "The reply stopped after reaching the tool step limit.",
+
+@dataclass(frozen=True, slots=True)
+class Notice:
+    """Why a run ended early: the text the User sees and the run status."""
+
+    text: str
+    run_status: str
+    """What a Subagent run that ends on this notice is stored as."""
+
+
+NOTICES: dict[str, Notice] = {
+    "max_tokens": Notice(
+        "The reply was cut off because it reached the length limit.", "failed"
+    ),
+    "refusal": Notice("The model declined to continue this reply.", "refused"),
+    "tool_round_cap": Notice(
+        "The reply stopped after reaching the tool step limit.", "capped"
+    ),
 }
 
 
@@ -175,12 +190,12 @@ class AgentLoop:
                 # pause stays the tail, which Retry resumes.
                 rounds += 1
                 if rounds >= spec.max_tool_rounds:
-                    yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"])
+                    yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"].text)
                     yield TurnEndEvent(stop)
                     return
                 continue  # the paused response is the last message; resend it
             if stop in ("max_tokens", "refusal"):
-                yield NoticeEvent(stop, NOTICES[stop])
+                yield NoticeEvent(stop, NOTICES[stop].text)
                 yield TurnEndEvent(stop)
                 return
             calls = [b for b in response.content if b["type"] == "tool_use"]
@@ -223,7 +238,7 @@ class AgentLoop:
 
             rounds += 1
             if rounds >= spec.max_tool_rounds:
-                yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"])
+                yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"].text)
                 yield TurnEndEvent(stop)
                 return
 

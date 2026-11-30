@@ -28,18 +28,12 @@ from app.services.agent.events import (
     SubagentStartEvent,
     ToolCallEvent,
 )
-from app.services.agent.loop import AgentLoop
+from app.services.agent.loop import NOTICES, AgentLoop
 from app.services.agent.spec import AgentSpec
 from app.services.agent.usage import RequestMetadata
 from app.utils.shield import finish_shielded
 
 __all__ = ["AgentRunStore", "SubagentRunner", "merge"]
-
-_NOTICE_STATUS = {
-    "refusal": "refused",
-    "tool_round_cap": "capped",
-    "max_tokens": "failed",
-}
 
 
 class _RunSink:
@@ -98,7 +92,8 @@ class SubagentRunner:
                 if isinstance(event, ErrorEvent):
                     status = "failed"
                 elif isinstance(event, NoticeEvent):
-                    status = _NOTICE_STATUS.get(event.kind, "failed")
+                    notice = NOTICES.get(event.kind)
+                    status = notice.run_status if notice else "failed"
                 elif isinstance(event, ToolCallEvent) and _is_final(spec, event):
                     result = event.input
                 yield replace(event, run_id=run_id)

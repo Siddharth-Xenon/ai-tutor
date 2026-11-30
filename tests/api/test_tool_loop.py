@@ -86,7 +86,8 @@ async def test_tools_are_offered_with_eager_streaming_and_never_forced(
     assert "mark_explained" in tools
     assert tools["mark_explained"]["eager_input_streaming"] is True
     assert tools["mark_explained"]["input_schema"]["required"] == ["concept"]
-    assert all("tool_choice" not in t for t in request.tools)
+    # Only the Grader forces a tool (ADR-0007); the Tutor chooses its own.
+    assert request.tool_choice is None
 
 
 # ---------------------------------------------------------------------------

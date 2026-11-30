@@ -1,27 +1,28 @@
 """Ticket 05 API spike: throwaway probes against the configured model provider.
 
-Run from the repo root:
-``.venv/Scripts/python scripts/spikes/api_spike_05.py [env_file]``.
-Reads the key from the env file and never prints it. Prints each probe's
-request shape and outcome (HTTP status or stop_reason and content block types).
+Run from the repo root (``-m`` so ``app`` imports):
+``.venv/Scripts/python -m scripts.spikes.api_spike_05 [model]``.
+The key and the provider come from ``Settings`` (``ANTHROPIC_API_KEY`` in
+``.env``, ``model_base_url`` in ``app/core/config.py``); the key is never
+printed. The model defaults to ``grader_model``. Prints each probe's request
+shape and outcome (HTTP status or stop_reason and content block types).
 """
 
 import sys
-from pathlib import Path
 from typing import Any
 
 import anthropic
 
-ENV = Path(sys.argv[1] if len(sys.argv) > 1 else ".env")
-env: dict[str, str] = {}
-for line in ENV.read_text(encoding="utf-8").splitlines():
-    if "=" in line and not line.lstrip().startswith("#"):
-        key, value = line.split("=", 1)
-        env[key.strip()] = value.strip()
+from app.core.config import get_settings
 
-BASE_URL = env.get("MODEL_BASE_URL") or "https://api.deepseek.com/anthropic"
-MODEL = env.get("TUTOR_MODEL") or "deepseek-v4-pro"
-client = anthropic.Anthropic(api_key=env["ANTHROPIC_API_KEY"], base_url=BASE_URL)
+settings = get_settings()
+if settings.anthropic_api_key is None:
+    raise SystemExit("Set ANTHROPIC_API_KEY in .env first.")
+BASE_URL = settings.model_base_url
+MODEL = sys.argv[1] if len(sys.argv) > 1 else settings.grader_model
+client = anthropic.Anthropic(
+    api_key=settings.anthropic_api_key.get_secret_value(), base_url=BASE_URL
+)
 
 TOOL = {
     "name": "get_mastery",
@@ -50,7 +51,7 @@ def probe(name: str, **kwargs: Any) -> None:
     print(f"\n=== {name} ===")
     print("roles:", [m["role"] for m in kwargs["messages"]])
     try:
-        r = client.messages.create(**COMMON, **kwargs)
+        r = client.messages.create(**{**COMMON, **kwargs})  # kwargs win
         print(
             "OK stop_reason:", r.stop_reason, "| blocks:", [b.type for b in r.content]
         )
@@ -109,3 +110,26 @@ probe(
     output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
     messages=[{"role": "user", "content": "Grade: learner says 1/2 + 1/3 = 2/5."}],
 )
+
+SUBMIT_GRADE = {
+    "name": "submit_grade",
+    "description": "Submit the verdict on the learner's answer.",
+    "input_schema": SCHEMA,
+}
+GRADE = [{"role": "user", "content": "Grade: learner says 1/2 + 1/3 = 2/5."}]
+FORCED = {"type": "tool", "name": "submit_grade"}
+for label, tool_choice, thinking_on in [
+    ("forced tool", FORCED, True),
+    ("any", {"type": "any"}, True),
+    ("auto", {"type": "auto"}, True),
+    ("forced tool, thinking off", FORCED, False),
+]:
+    thinking: dict[str, Any] = {} if thinking_on else {"thinking": {"type": "disabled"}}
+    probe(
+        f"Q2c tool_choice {label}",
+        tools=[SUBMIT_GRADE],
+        tool_choice=tool_choice,
+        output_config={"effort": "medium"},
+        messages=GRADE,
+        **thinking,
+    )

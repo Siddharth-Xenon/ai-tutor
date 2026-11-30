@@ -1,7 +1,8 @@
 """Record demo mode's fixture database with the real adapters.
 
 Needs the keys in ``.env`` (model, OpenAI, Pinecone) and spends a few cents.
-Run from the repo root, then commit ``demo/fixture.db``::
+Run from the repo root on a freshly reindexed Library, then commit
+``demo/fixture.db``::
 
     .venv/Scripts/python scripts/record_demo.py path/to/source.pdf
 
@@ -14,18 +15,23 @@ in ``python -m app demo`` afterwards; re-run if the model strayed.
 import asyncio
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 import httpx
 
 from app.core.config import Settings
-from app.core.container import build_container
+from app.core.container import Container, build_container
 from app.main import create_app
 
 FIXTURE = Path("demo/fixture.db")
 API = "/api/v1/conversations"
+SOURCE_POLLS = 300
+SOURCE_POLL_S = 2.0
 
+# Each opens its own Conversation. Playback keys a run's first reply by its
+# first User message, so these must stay distinct (``record`` checks).
 TURNS = [
     "Explain gradient descent in two short paragraphs.",
     "Using my uploaded Source, what does it say about its main topic? Cite it.",
@@ -44,51 +50,81 @@ def events(body: str) -> list[tuple[str, dict[str, Any]]]:
     return out
 
 
-async def main(filename: str, pdf: bytes) -> None:
-    settings = Settings(database_url=f"sqlite+aiosqlite:///{FIXTURE.as_posix()}")
-    container = build_container(settings)
-    await container.database.create_all()
-    transport = httpx.ASGITransport(app=create_app(container))
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://record", timeout=600
-    ) as client:
+async def wait_until_ingested(client: httpx.AsyncClient, source_id: str) -> None:
+    """Poll the Library (there is no single-Source route) until the Source is
+    ready; a failed or stuck one stops the recording."""
+    for _ in range(SOURCE_POLLS):
+        response = await client.get("/api/v1/sources")
+        response.raise_for_status()
+        source = next(s for s in response.json() if s["id"] == source_id)
+        if source["status"] == "ready":
+            return
+        if source["status"] == "failed":
+            raise RuntimeError(f"Ingestion failed: {source.get('error')}")
+        await asyncio.sleep(SOURCE_POLL_S)
+    raise RuntimeError("The Source was not ready in time.")
+
+
+async def answer_quiz(
+    client: httpx.AsyncClient, cid: str, pending: dict[str, Any]
+) -> None:
+    """One option for a multiple-choice question, free text where allowed."""
+    answers: list[dict[str, Any]] = [
+        {"text": "Multiply the outer derivative by the inner one."}
+        if q.get("allow_free_text")
+        else {"option": 0}
+        for q in pending["quiz"]["questions"]
+    ]
+    response = await client.post(
+        f"{API}/{cid}/quiz",
+        json={"tool_use_id": pending["tool_use_id"], "answers": answers},
+    )
+    response.raise_for_status()
+
+
+async def record(
+    container: Container,
+    filename: str,
+    pdf: bytes,
+    turns: Sequence[str] = TURNS,
+) -> None:
+    """Upload ``pdf``, then hold one Conversation per turn, answering any Quiz.
+
+    Runs inside the app's lifespan (``ASGITransport`` runs none), so the
+    tables exist and the tracer, vector store and database are released on
+    exit, even when a turn fails.
+    """
+    if len(set(turns)) != len(turns):
+        raise ValueError("Each turn's first User message must be distinct.")
+    app = create_app(container)
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=transport, base_url="http://record", timeout=600
+        ) as client,
+    ):
         upload = await client.post(
             "/api/v1/sources",
             files={"file": (filename, pdf, "application/pdf")},
         )
         upload.raise_for_status()
-        source_id = upload.json()["id"]
-        for _ in range(300):
-            source = (await client.get(f"/api/v1/sources/{source_id}")).json()
-            if source["status"] in ("ready", "failed"):
-                break
-            await asyncio.sleep(2)
-        for text in TURNS:
+        await wait_until_ingested(client, upload.json()["id"])
+        for text in turns:
             cid = (await client.post(API)).json()["id"]
             sent = await client.post(f"{API}/{cid}/messages", json={"text": text})
+            sent.raise_for_status()
             pending = next(
                 (d for e, d in events(sent.text) if e == "quiz_pending"), None
             )
-            if pending is None:
-                continue
-            answers: list[dict[str, Any]] = [
-                {"text": "Multiply the outer derivative by the inner one."}
-                if q.get("allow_free_text")
-                else {"option": 0}
-                for q in pending["quiz"]["questions"]
-            ]
-            await client.post(
-                f"{API}/{cid}/quiz",
-                json={"tool_use_id": pending["tool_use_id"], "answers": answers},
-            )
-    await container.database.dispose()
-    # No lifespan runs under ASGITransport: flush any traces here.
-    await asyncio.to_thread(container.tracer.shutdown)
-    print(f"Recorded {len(TURNS)} Conversations into {FIXTURE}.")
+            if pending is not None:
+                await answer_quiz(client, cid, pending)
 
 
 if __name__ == "__main__":
     source = Path(sys.argv[1])
     FIXTURE.parent.mkdir(exist_ok=True)
     FIXTURE.unlink(missing_ok=True)
-    asyncio.run(main(source.name, source.read_bytes()))
+    settings = Settings(database_url=f"sqlite+aiosqlite:///{FIXTURE.as_posix()}")
+    asyncio.run(record(build_container(settings), source.name, source.read_bytes()))
+    print(f"Recorded {len(TURNS)} Conversations into {FIXTURE}.")

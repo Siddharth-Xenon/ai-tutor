@@ -11,7 +11,7 @@ answer is still graded by the real answer-key code.
 import json
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from app.core.database import Database
 from app.core.exceptions import ConversationNotFoundError
@@ -25,6 +25,7 @@ from app.services.tutor.conversations import api_messages, request_metadata
 from app.services.tutor.quiz import ASK_QUIZ
 
 type QuizAnswerStep = int | str
+type PlaybackKind = Literal["message", "quiz"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +33,7 @@ class PlaybackStep:
     """``message``: send ``text``. ``quiz``: answer with ``answers``
     (``None`` = skipped)."""
 
-    kind: str
+    kind: PlaybackKind
     text: str | None = None
     answers: list[QuizAnswerStep] | None = None
 

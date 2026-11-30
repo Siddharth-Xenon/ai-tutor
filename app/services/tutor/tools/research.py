@@ -20,6 +20,7 @@ from app.services.agent.spec import AgentSpec
 from app.services.agent.subagent import SubagentRunner
 from app.services.agent.tool import BlockResult, ToolError
 from app.services.agent.usage import RequestMetadata
+from app.services.tutor.tools.search_sources import search_result
 
 RESEARCH_FAILED = (
     "The Researcher could not finish ({status}). Answer from what you have, "
@@ -108,13 +109,11 @@ def _brief_and_sources(
                 found = results[index] if 0 <= index < len(results) else None
             elif kind == "web_search_result_location":
                 key = (citation["url"], citation["title"])
-                found = {
-                    "type": "search_result",
-                    "source": citation.get("url"),
-                    "title": citation.get("title") or citation.get("url"),
-                    "content": [{"type": "text", "text": citation.get("cited_text")}],
-                    "citations": {"enabled": True},
-                }
+                found = search_result(
+                    citation["url"],
+                    citation["title"] or citation["url"],
+                    citation.get("cited_text") or "",
+                )
             else:
                 continue
             if found is not None and key not in seen:

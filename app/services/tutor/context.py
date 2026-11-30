@@ -6,10 +6,21 @@ API has no mid-conversation system role).
 """
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
 from app.core.ports import ApiMessage
 
 CONTEXT_ROLE = "system"
+
+
+@dataclass(frozen=True, slots=True)
+class ContextMessageEvent:
+    """The context message stored for this turn, streamed first so the live
+    Trace shows it as a reload does."""
+
+    text: str
+    run_id: str | None = None
+    name: str = "context_message"
 
 
 def context_snapshot(

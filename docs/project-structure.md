@@ -23,7 +23,7 @@ ai_tutor/
 │   │   └── container.py           # The one factory: wires clients, repositories and services
 │   │
 │   ├── models/                    # SQLAlchemy ORM entities, one file per table group
-│   │   ├── conversation.py        # Conversation, Message (content blocks as JSON, usage beside them)
+│   │   ├── conversation.py        # Conversation, Message (content blocks as JSON, usage beside them), ReplyNotice
 │   │   ├── agent_run.py           # AgentRun (Tutor, Researcher, Grader runs)
 │   │   ├── quiz.py                # Quiz, QuizAnswer
 │   │   ├── concept.py             # Concept, Mastery, LearningEvent

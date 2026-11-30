@@ -63,6 +63,36 @@ CASES: list[tuple[str, str, list[tuple[int, int]]]] = [
     ("only the second script broken", SECOND_SCRIPT_BROKEN_PAGE, [(7, 1)]),
     ("empty page", "", []),
     ("module script", MODULE_PAGE, []),
+    # Far deeper than Python's recursion limit: the walk must not recurse.
+    ("deeply nested script", f"<script>x = {'[' * 5000}{']' * 5000};</script>", []),
+    (
+        "deeply nested broken script",
+        f"<script>x = {'[' * 5000}{']' * 5000};\n}}</script>",
+        [(2, 1)],
+    ),
+    # Shaders, templates and data blocks are not JavaScript, and the first two
+    # fail to parse as it: their bodies go unchecked.
+    (
+        "shader block",
+        '<script type="x-shader/x-vertex">attribute vec4 p;\n'
+        "void main() { gl_Position = p; }</script>",
+        [],
+    ),
+    (
+        "template block",
+        '<script type="text/template">Hi {{name}}, you have {{n}} items</script>',
+        [],
+    ),
+    ("JSON data block", '<script type="application/json">{"a": 1</script>', []),
+    # Every JavaScript type is checked, matched as the browser does.
+    ("text/javascript script", '<script type="text/javascript">}</script>', [(1, 32)]),
+    (
+        "application/javascript",
+        "<script type='application/javascript'>}</script>",
+        [(1, 39)],
+    ),
+    ("upper-case module", "<script type=MODULE>}</script>", [(1, 21)]),
+    ("empty type", '<script type="">}</script>', [(1, 17)]),
 ]
 
 

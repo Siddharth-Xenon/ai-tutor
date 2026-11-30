@@ -1,16 +1,13 @@
 """PendingQuiz: a Tutor run paused on ``ask_quiz``, waiting for the User."""
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import JSON, DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
+from app.utils.clock import utc_now
 
 
 class PendingQuiz(Base):
@@ -26,4 +23,6 @@ class PendingQuiz(Base):
     tool_use_id: Mapped[str] = mapped_column(String(64))
     quiz: Mapped[dict[str, Any]] = mapped_column(JSON)
     held_results: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )

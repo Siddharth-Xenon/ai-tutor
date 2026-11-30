@@ -1,15 +1,12 @@
 """Source and Chunk: an uploaded PDF and the heading-aware pieces cut from it."""
 
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
+from app.utils.clock import utc_now
 
 
 class Source(Base):
@@ -28,7 +25,9 @@ class Source(Base):
     error: Mapped[str | None] = mapped_column(Text, default=None)
     page_count: Mapped[int | None] = mapped_column(Integer, default=None)
     skipped_pages: Mapped[list[int]] = mapped_column(JSON, default=list)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
 
 
 class Chunk(Base):

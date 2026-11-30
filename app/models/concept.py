@@ -1,15 +1,12 @@
 """Concept and LearningEvent. Mastery changes only through Learning Events."""
 
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
+from app.utils.clock import utc_now
 
 
 class Concept(Base):
@@ -22,7 +19,7 @@ class Concept(Base):
     mastery: Mapped[str] = mapped_column(String(16), default="unseen")
     streak: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_now, onupdate=_now
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now
     )
 
 
@@ -44,4 +41,6 @@ class LearningEvent(Base):
     correct: Mapped[bool | None] = mapped_column(Boolean, default=None)
     origin: Mapped[str] = mapped_column(String(16))
     tool_use_id: Mapped[str | None] = mapped_column(String(64), default=None)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )

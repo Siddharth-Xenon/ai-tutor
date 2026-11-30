@@ -1,7 +1,8 @@
 """The six ports: the only way the application core talks to the outside world.
 
 Each port has one production adapter in ``app/clients/`` and one fake in
-``tests/fakes/``. Only ``core/container.py`` chooses which one is used.
+``tests/fakes/``, except ``Reranker``, which has neither yet. Only
+``core/container.py`` chooses which one is used.
 """
 
 from collections.abc import AsyncIterator, Sequence

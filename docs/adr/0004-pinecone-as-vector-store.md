@@ -18,6 +18,6 @@ The vector index is Pinecone, a managed cloud service, behind the `VectorStore` 
 
 - Chunk embeddings and their metadata leave the machine and live in Pinecone's cloud. The app needs a `PINECONE_API_KEY` and network access, and Pinecone is one more provider account to hold a key for, alongside Anthropic and OpenAI.
 - Pinecone is eventually consistent: a vector may not be queryable for a short time after it is upserted. A Source is marked `ready` only once its vectors are queryable, and an eval run waits until its namespace holds the expected number of vectors before scoring.
-- The optional reranker (a config switch compared in Experiment 2) is Pinecone's hosted one, behind its own `Reranker` port. Leaving Pinecone means replacing that adapter as well.
+- The optional reranker (a config switch compared in Experiment 2) is Pinecone's hosted one, behind its own `Reranker` port. Leaving Pinecone means replacing that adapter as well. Not built yet: the port is declared in `core/ports.py`, with no adapter or switch, so retrieval is dense only.
 - There is no persistent local Pinecone (Pinecone Local is an in-memory Docker emulator), so unit tests use an in-memory fake `VectorStore` that exists only in the test suite.
 - Moving to another store later means writing another `VectorStore` implementation and running `reindex`.

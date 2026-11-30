@@ -5,6 +5,8 @@ status: amended by ADR-0006
 # The Tutor orchestrates specialist Subagents through tools
 
 > Amended by [ADR-0006](0006-app-owns-grading-and-mastery.md): the Grader is started by the app when the User answers a Quiz, not by a Tutor tool, and `grade_answer` no longer exists. The Researcher is still a Tutor tool. The text below is the original decision.
+>
+> Since [ADR-0007](0007-deepseek-through-the-anthropic-api.md), Subagent models default to DeepSeek, not `claude-opus-5-5`: `grader_model` and `researcher_model` are `deepseek-v4-pro` in `app/core/config.py`.
 
 The Tutor stays the only agent that talks to the User. It delegates focused work to **Subagents** through ordinary tools (`research`, `grade_answer`, and later `plan_path`). Each Subagent is a fresh `AgentLoop` built from its own `AgentSpec` (system prompt, tools, model, iteration cap). It starts with an empty context holding only the task brief, and its final result comes back as that tool call's `tool_result`. Several delegations in one response run in parallel.
 

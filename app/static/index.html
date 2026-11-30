@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -12,11 +12,18 @@
   <aside id="sidebar">
     <button id="new-conversation" type="button">+ New conversation</button>
     <ul id="conversation-list"></ul>
+    <section id="library">
+      <h2>Sources</h2>
+      <label id="upload-label">+ Upload PDF
+        <input id="upload" type="file" accept="application/pdf,.pdf" hidden>
+      </label>
+      <ul id="source-list"></ul>
+    </section>
   </aside>
   <main id="chat">
     <div id="messages"></div>
     <form id="composer">
-      <textarea id="input" rows="3" placeholder="Ask the Tutor…" required></textarea>
+      <textarea id="input" rows="3" placeholder="Ask the Tutorâ€¦" required></textarea>
       <button id="send" type="submit">Send</button>
       <button id="stop" type="button" hidden>Stop</button>
     </form>

@@ -17,6 +17,10 @@ def load_prompt(name: str) -> str:
     return (_PROMPTS / f"{name}.md").read_text(encoding="utf-8")
 
 
+WEB_SEARCH: dict[str, str] = {"type": "web_search_20260209", "name": "web_search"}
+"""Server tool: the API runs it. Results stay in the Conversation; never indexed."""
+
+
 def tutor_spec(settings: Settings, tools: ToolRegistry) -> AgentSpec:
     return AgentSpec(
         name="tutor",
@@ -26,4 +30,5 @@ def tutor_spec(settings: Settings, tools: ToolRegistry) -> AgentSpec:
         max_tokens=settings.tutor_max_tokens,
         max_tool_rounds=settings.tutor_max_tool_rounds,
         tools=tools,
+        server_tools=(WEB_SEARCH,),
     )

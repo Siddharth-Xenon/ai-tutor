@@ -15,13 +15,19 @@ from app.core.exception_handlers import register_exception_handlers
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
+async def prepare(container: Container) -> None:
+    """Startup work: create missing tables, then fail Sources a restart cut off."""
+    await container.database.create_all()
+    await container.ingestion.fail_interrupted()
+
+
 def create_app(container: Container | None = None) -> FastAPI:
     """Build the app around a container; production builds its own."""
     resolved = container or build_container(get_settings())
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-        await resolved.database.create_all()
+        await prepare(resolved)
         yield
         await resolved.database.dispose()
 

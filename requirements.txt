@@ -6,3 +6,6 @@ aiosqlite==0.22.1
 anthropic==2.14.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
+python-multipart==0.0.34
+pymupdf==2.2
+pymupdf4llm==2.2

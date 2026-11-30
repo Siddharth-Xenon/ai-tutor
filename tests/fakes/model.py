@@ -44,6 +44,8 @@ class ScriptedReply:
     thinking: str = "Plan the reply."
     hold: asyncio.Event | None = None
     """When set: stream the first chunk, set this event, then never finish."""
+    blocks: list[ContentBlock] = field(default_factory=list[ContentBlock])
+    """Raw blocks after the text, e.g. ``server_tool_use`` and its result."""
 
 
 class ScriptedModelClient:
@@ -75,6 +77,7 @@ class ScriptedModelClient:
         ]
         if reply.text:
             content.append({"type": "text", "text": reply.text})
+        content.extend(reply.blocks)
         for call in reply.tool_calls:
             self._ids += 1
             content.append(

@@ -1,7 +1,7 @@
 """Format and balance checks for the draft of ``evals/goldens/grading.jsonl``.
 
 The draft feeds Experiment 1. ``label`` and ``misconception`` are the author's ground
-truth and must stay empty (``null``) until the author labels each item.
+truth: ``null`` until the author labels an item (ticket 04), then a valid value.
 """
 
 import json
@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from evals.experiments.grading import GradingItem
 
 GRADING_PATH: Path = (
     Path(__file__).resolve().parents[2] / "evals" / "goldens" / "grading.jsonl"
@@ -69,12 +71,22 @@ def test_all_kinds_covered_and_hard_kinds_well_represented(
         assert {i["kind"] for i in items if i["split"] == split} == KINDS
 
 
-def test_label_and_misconception_left_empty(items: list[dict[str, Any]]) -> None:
+def test_label_and_misconception_are_unset_or_valid(
+    items: list[dict[str, Any]],
+) -> None:
     for item in items:
         assert "label" in item, item["id"]
-        assert item["label"] is None, item["id"]
+        assert item["label"] in (None, "correct", "incorrect"), item["id"]
         assert "misconception" in item, item["id"]
-        assert item["misconception"] is None, item["id"]
+        misconception = item["misconception"]
+        assert misconception is None or (
+            isinstance(misconception, str) and misconception.strip()
+        ), item["id"]
+
+
+def test_every_item_loads_as_an_experiment_item(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        GradingItem.model_validate(item)
 
 
 def test_no_concept_leaks_across_splits(items: list[dict[str, Any]]) -> None:

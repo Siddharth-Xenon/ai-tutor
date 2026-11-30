@@ -2,11 +2,15 @@
 
 Arms, each run on the same items:
 
-- ``isolated``: the shipped Grader (its spec, prompt and code-built brief),
-  on ``claude-opus-5-5`` with the reference answer supplied.
+- ``isolated``: the shipped Grader exactly as the app builds it from
+  ``Settings`` (spec, prompt, model, effort, forced tool and code-built
+  brief), with the reference answer supplied.
 - ``in_context``: the same grading request appended to the teaching
   Conversation that led to the question. Exists only in the eval.
-- ``haiku``: the shipped Grader on ``claude-haiku-5-5``.
+- ``cheap``: the shipped Grader on ``Settings.grader_cheap_model``.
+
+Every arm goes to the provider in ``Settings.model_base_url``; to compare
+Claude models, point that and the model settings at Anthropic.
 
 Only items the author has labelled are scored. ``--split dev`` is for tuning
 and writes nothing committed; ``--split test`` is the reported run and writes
@@ -52,23 +56,27 @@ from evals.stats import (
 )
 
 EXPERIMENT = "experiment-1"
-SHIPPED_MODEL = "claude-opus-5-5"
-CHEAP_MODEL = "claude-haiku-5-5"
 
 
 @dataclass(frozen=True, slots=True)
 class Arm:
     name: str
-    model: str
+    spec: AgentSpec
     isolated: bool
     title: str
 
 
-ARMS: tuple[Arm, ...] = (
-    Arm("isolated", SHIPPED_MODEL, True, "Shipped Grader (isolated, Opus 5.5)"),
-    Arm("in_context", SHIPPED_MODEL, False, "In-context grading (Opus 5.5)"),
-    Arm("haiku", CHEAP_MODEL, True, "Isolated Grader on Haiku 5.5"),
-)
+def arms(settings: Settings) -> tuple[Arm, ...]:
+    """The arms, built from ``settings`` so the baseline is the shipped Grader."""
+    shipped = grader_spec(settings)
+    cheap = dataclasses.replace(shipped, model=settings.grader_cheap_model)
+    return (
+        Arm("isolated", shipped, True, f"Shipped Grader (isolated, {shipped.model})"),
+        Arm("in_context", shipped, False, f"In-context grading ({shipped.model})"),
+        Arm("cheap", cheap, True, f"Isolated Grader on {cheap.model}"),
+    )
+
+
 BASELINE = "isolated"
 
 
@@ -176,13 +184,12 @@ async def run_arm(
     concurrency: int,
 ) -> list[ItemResult]:
     """Every item, ``repeats`` times; results ordered by repeat, then item."""
-    spec = dataclasses.replace(grader_spec(settings), model=arm.model)
     loop = AgentLoop(model_client, settings.prices)
     gate = asyncio.Semaphore(concurrency)
 
     async def one(item: GradingItem, repeat: int) -> ItemResult:
         async with gate:
-            return await grade(loop, spec, arm, item, repeat)
+            return await grade(loop, arm.spec, arm, item, repeat)
 
     return list(
         await asyncio.gather(*(one(item, r) for r in range(repeats) for item in items))
@@ -217,8 +224,9 @@ class ArmScores:
     """Over wrong answers only: share of repeats accepted."""
     rejected_right: list[float]
     """Over right answers only: share of repeats rejected."""
-    pairs: list[tuple[bool, bool]]
-    """(verdict, label) for every repeat, for kappa."""
+    pairs: list[list[tuple[bool, bool]]]
+    """Per item, (verdict, label) for each repeat, for kappa. Kept grouped so
+    the bootstrap resamples items: an item's repeats are not independent."""
     flip_rate: float
     failures: int
 
@@ -237,7 +245,7 @@ def score(results: Sequence[ItemResult], order: Sequence[str]) -> ArmScores:
         rejected_right=[
             sum(not _accepted(r) for r in grouped[i]) / len(grouped[i]) for i in right
         ],
-        pairs=[(_accepted(r), r.label) for r in results],
+        pairs=[[(_accepted(r), r.label) for r in grouped[i]] for i in order],
         flip_rate=verdict_flip_rate(
             [[_accepted(grouped[i][k]) for i in order] for k in range(repeats)]
         ),
@@ -245,7 +253,9 @@ def score(results: Sequence[ItemResult], order: Sequence[str]) -> ArmScores:
     )
 
 
-def _kappa(pairs: Sequence[tuple[bool, bool]]) -> float:
+def _kappa(items: Sequence[Sequence[tuple[bool, bool]]]) -> float:
+    """Kappa over every run of ``items``; a cluster bootstrap resamples these."""
+    pairs = [pair for item in items for pair in item]
     return cohen_kappa([p for p, _ in pairs], [g for _, g in pairs])
 
 
@@ -259,7 +269,10 @@ def fmt(interval: Interval) -> str:
 
 
 def render_table(
-    scores: dict[str, ArmScores], record: dict[str, Any], repeats: int
+    run_arms: Sequence[Arm],
+    scores: dict[str, ArmScores],
+    record: dict[str, Any],
+    repeats: int,
 ) -> str:
     base = scores[BASELINE]
     lines = [
@@ -269,14 +282,15 @@ def render_table(
         f"`{record['git_commit']}`, dataset sha256 "
         f"`{record['dataset_sha256'][:12]}`, grader prompt "
         f"`{record['prompt_versions']['grader']}`. Each arm ran {repeats} times; "
-        "rates are averaged over repeats per item. Intervals are 95% bootstrap; "
-        "kappa's `n` counts graded runs.",
+        "rates are averaged over repeats per item. Intervals are 95% bootstrap "
+        "over items (kappa resamples each item with all its repeats); `n` counts "
+        "items.",
         "",
         "| Arm | Agreement | Cohen's kappa | False-accept rate | False-reject rate"
         " | Verdict changed | Failed runs | Cost (USD) |",
         "|---|---|---|---|---|---|---|---|",
     ]
-    for arm in ARMS:
+    for arm in run_arms:
         s = scores[arm.name]
         lines.append(
             f"| {arm.title} | {fmt(bootstrap_interval(s.agreement))}"
@@ -294,7 +308,7 @@ def render_table(
         "| Arm | Agreement difference | False-accept difference |",
         "|---|---|---|",
     ]
-    for arm in ARMS:
+    for arm in run_arms:
         if arm.name == BASELINE:
             continue
         s = scores[arm.name]
@@ -354,27 +368,27 @@ async def run_experiment(
         "arms": {},
     }
     scores: dict[str, ArmScores] = {}
-    # Grading writes nothing, but every run still gets its own database so no
-    # eval can reach the User's.
-    async with harness.temporary_database():
-        for arm in ARMS:
-            results = await run_arm(
-                model_client, settings, arm, items, repeats, concurrency
-            )
-            usage: dict[str, int] = {}
-            for r in results:
-                for key, value in r.usage.items():
-                    usage[key] = usage.get(key, 0) + value
-            record["arms"][arm.name] = {
-                "model": arm.model,
-                "isolated": arm.isolated,
-                "usage": usage,
-                "cost_usd": sum(r.cost_usd for r in results),
-                "items": [dataclasses.asdict(r) for r in results],
-            }
-            scores[arm.name] = score(results, order)
+    run_arms = arms(settings)
+    # Grading reads and writes no database, so the run opens none.
+    for arm in run_arms:
+        results = await run_arm(
+            model_client, settings, arm, items, repeats, concurrency
+        )
+        usage: dict[str, int] = {}
+        for r in results:
+            for key, value in r.usage.items():
+                usage[key] = usage.get(key, 0) + value
+        record["arms"][arm.name] = {
+            "model": arm.spec.model,
+            "model_base_url": settings.model_base_url,
+            "isolated": arm.isolated,
+            "usage": usage,
+            "cost_usd": sum(r.cost_usd for r in results),
+            "items": [dataclasses.asdict(r) for r in results],
+        }
+        scores[arm.name] = score(results, order)
 
-    table = render_table(scores, record, repeats)
+    table = render_table(run_arms, scores, record, repeats)
     record["table"] = table
     harness.write_record(run_dir, record)
     harness.write_text(run_dir / "table.md", table)

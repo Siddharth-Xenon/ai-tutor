@@ -82,6 +82,8 @@ async def main(filename: str, pdf: bytes) -> None:
                 json={"tool_use_id": pending["tool_use_id"], "answers": answers},
             )
     await container.database.dispose()
+    # No lifespan runs under ASGITransport: flush any traces here.
+    await asyncio.to_thread(container.tracer.shutdown)
     print(f"Recorded {len(TURNS)} Conversations into {FIXTURE}.")
 
 

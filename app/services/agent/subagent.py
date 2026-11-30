@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
 from typing import Any
 
-from app.core.ports import ContentBlock
+from app.core.ports import ContentBlock, Span
 from app.services.agent.calls import AgentRunStore
 from app.services.agent.events import (
     ErrorEvent,
@@ -73,11 +73,13 @@ class SubagentRunner:
         brief: str,
         parent_tool_use_id: str,
         store: AgentRunStore,
+        span: Span | None = None,
     ) -> AsyncIterator[SubagentEvent]:
         """Run ``spec`` on ``brief`` alone and stream its tagged events.
 
         Raises ``ValueError`` for a spec that could pause (Subagents are one
         level deep). On cancellation the run is stored as ``cancelled``.
+        ``span`` is the trace parent; by default the calling tool's span.
         """
         if spec.pause_tool is not None:
             raise ValueError("A Subagent spec must not have a pause tool")
@@ -92,7 +94,9 @@ class SubagentRunner:
         status = "completed"
         result: Any = None
         try:
-            async for event in self._loop.run(spec, history, _RunSink(store, run_id)):
+            async for event in self._loop.run(
+                spec, history, _RunSink(store, run_id), span=span
+            ):
                 if isinstance(event, ErrorEvent):
                     status = "failed"
                 elif isinstance(event, NoticeEvent):

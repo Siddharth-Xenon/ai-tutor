@@ -87,8 +87,8 @@ function addUsage(t, r) {
 function totalsLabel(t) {
   if (t.ttft === null) return "";
   const cost = t.cost === null ? "cost n/a" : `$${t.cost.toFixed(4)}`;
-  return ` Â· in ${t.input}, cache read ${t.cacheRead}, cache write ${t.cacheWrite}, out ${t.output}` +
-    ` Â· first token ${(t.ttft / 1000).toFixed(1)}s, total ${(t.ms / 1000).toFixed(1)}s Â· ${cost}`;
+  return ` · in ${t.input}, cache read ${t.cacheRead}, cache write ${t.cacheWrite}, out ${t.output}` +
+    ` · first token ${(t.ttft / 1000).toFixed(1)}s, total ${(t.ms / 1000).toFixed(1)}s · ${cost}`;
 }
 
 // A Subagent run nested under its parent call: its own collapsible list.
@@ -269,7 +269,7 @@ function lockChat(locked) {
   quizLocked = locked;
   input.disabled = locked;
   sendButton.disabled = locked;
-  input.placeholder = locked ? "Answer or skip the Quiz first" : "Ask the Tutorâ€¦";
+  input.placeholder = locked ? "Answer or skip the Quiz first" : "Ask the Tutor…";
 }
 
 function showQuiz(pending) {

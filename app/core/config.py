@@ -20,7 +20,13 @@ from pydantic_settings import (
 
 # The only settings read from the environment / .env.
 CREDENTIALS: frozenset[str] = frozenset(
-    {"anthropic_api_key", "openai_api_key", "pinecone_api_key"}
+    {
+        "anthropic_api_key",
+        "openai_api_key",
+        "pinecone_api_key",
+        "langfuse_public_key",
+        "langfuse_secret_key",
+    }
 )
 
 
@@ -109,7 +115,15 @@ class Settings(BaseSettings):
     upsert_batch_size: int = Field(default=100, gt=0)
     visibility_timeout_s: float = Field(default=60.0, gt=0)
 
-    tutor_model: str = "deepseek-v4-pro"
+    # Tracing to Langfuse (ADR-0008): on when both keys are set. The base URL
+    # is the project's region: jp here; cloud. (EU) or us.cloud. elsewhere.
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_base_url: str = "https://jp.cloud.langfuse.com"
+    # Keeps local traces apart from any other deployment's in Langfuse.
+    langfuse_environment: str = "development"
+
+    tutor_model: str = "deepseek-flash"
     tutor_effort: str = "medium"
     tutor_max_tokens: int = Field(default=64_000, gt=0)
     # Tool rounds per Tutor run; reaching it ends the turn with a notice.

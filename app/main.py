@@ -1,5 +1,6 @@
 """``create_app()``: exception handlers, the API router and the static UI."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -30,6 +31,8 @@ def create_app(container: Container | None = None) -> FastAPI:
         await prepare(resolved)
         yield
         await resolved.database.dispose()
+        # Flushes buffered spans; blocking network I/O, so off the loop.
+        await asyncio.to_thread(resolved.tracer.shutdown)
 
     app = FastAPI(title="AI Tutor", version="0.1.0", lifespan=lifespan)
     app.state.container = resolved

@@ -13,7 +13,7 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
-from app.core.ports import ContentBlock
+from app.core.ports import ContentBlock, SpanKind
 from app.services.agent.calls import AgentRunStore, current_call
 from app.services.agent.events import SubagentEndEvent
 from app.services.agent.spec import AgentSpec
@@ -121,6 +121,8 @@ def _brief_and_sources(
 
 class Research:
     name = "research"
+    # Traced as the Researcher's own agent observation, not a tool span.
+    trace_kind: ClassVar[SpanKind | None] = None
     description = (
         "Delegate a question that needs several searches across the User's "
         "Sources and the web to a Researcher, which works in a fresh context and "

@@ -8,21 +8,24 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from anthropic import AsyncAnthropic
+from langfuse import Langfuse
 from openai import AsyncOpenAI
 
 from app.clients.anthropic_model import AnthropicModelClient
+from app.clients.langfuse_tracer import LangfuseTracer
 from app.clients.openai_embedder import OpenAIEmbedder
 from app.clients.pinecone_store import PineconeVectorStore
 from app.clients.pymupdf_extractor import PyMuPdfExtractor
 from app.clients.replay_model import ReplayModelClient
 from app.core.config import Settings
 from app.core.database import Database
-from app.core.ports import Embedder, Extractor, ModelClient, VectorStore
+from app.core.ports import Embedder, Extractor, ModelClient, Tracer, VectorStore
 from app.services.agent.loop import AgentLoop
 from app.services.agent.recording import Recording
 from app.services.agent.replay import RecordedTool
 from app.services.agent.subagent import SubagentRunner
 from app.services.agent.tool import Tool, ToolRegistry
+from app.services.agent.tracing import NOOP_TRACER
 from app.services.learning.explained import ExplainedRecorder
 from app.services.rag.indexing import LibraryIndex, ReindexService
 from app.services.rag.ingestion import IngestionService
@@ -47,6 +50,8 @@ class Container:
     reindex: ReindexService
     conversations: ConversationService
     tutor_turn: TutorTurn
+    tracer: Tracer
+    """Shut down with the app so buffered spans are exported."""
     demo: DemoService | None = None
     """Set in demo mode only."""
 
@@ -60,6 +65,21 @@ def build_model_client(settings: Settings) -> ModelClient:
         base_url=settings.model_base_url,
     )
     return AnthropicModelClient(client, refusal_fallback=settings.refusal_fallback)
+
+
+def build_tracer(settings: Settings) -> Tracer:
+    """Langfuse when both keys are set, else the no-op tracer (ADR-0008)."""
+    public, secret = settings.langfuse_public_key, settings.langfuse_secret_key
+    if public is None or secret is None:
+        return NOOP_TRACER
+    return LangfuseTracer(
+        Langfuse(
+            public_key=public.get_secret_value(),
+            secret_key=secret.get_secret_value(),
+            base_url=settings.langfuse_base_url,
+            environment=settings.langfuse_environment,
+        )
+    )
 
 
 def build_replay_model_client(
@@ -107,6 +127,7 @@ def build_container(
     extractor: Extractor | None = None,
     embedder: Embedder | None = None,
     vector_store: VectorStore | None = None,
+    tracer: Tracer | None = None,
     extra_tools: Sequence[Tool] = (),
     demo_mode: bool = False,
     replay_delay_s: float = 0.02,
@@ -114,12 +135,15 @@ def build_container(
     """``extra_tools`` are registered beside the Tutor's own (tests use it to
     probe the loop). ``demo_mode``: the database is the recording; the replay
     ``ModelClient`` and recorded tool results stand in, so no key is needed
-    and no model, embedder or vector store is called."""
+    and no model, embedder or vector store is called, and nothing is traced.
+    ``tracer`` defaults to Langfuse when its keys are set."""
     database = Database(settings.database_url)
     demo = DemoService(database) if demo_mode else None
     if model_client is None and demo is not None:
         model_client = build_replay_model_client(demo.recording, delay_s=replay_delay_s)
     model = model_client or build_model_client(settings)
+    if tracer is None:
+        tracer = NOOP_TRACER if demo is not None else build_tracer(settings)
     pdf = extractor or build_extractor()
     store = vector_store or build_vector_store(settings)
     vectorizer = embedder or build_embedder(settings)
@@ -134,7 +158,7 @@ def build_container(
         # Playback: the stored result for the same query, nothing searched.
         search = RecordedTool(search, demo.recording)
     research = Research(
-        SubagentRunner(AgentLoop(model, settings.prices)),
+        SubagentRunner(AgentLoop(model, settings.prices, tracer)),
         researcher_spec(settings, ToolRegistry([search])),
     )
     tutor_tools = ToolRegistry(
@@ -154,6 +178,7 @@ def build_container(
         ingestion=IngestionService(database, pdf, library, settings.upload_dir),
         reindex=ReindexService(database, store, library),
         conversations=ConversationService(database),
-        tutor_turn=TutorTurn(database, model, settings, tutor_tools),
+        tutor_turn=TutorTurn(database, model, settings, tutor_tools, tracer),
+        tracer=tracer,
         demo=demo,
     )

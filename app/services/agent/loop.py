@@ -25,21 +25,31 @@ before that round's results.
 
 Reaching the spec's tool-round cap ends the turn with a notice once that
 round's results are stored.
+
+Tracing (ADR-0008): each run is an ``agent`` observation, under the span the
+caller passes, else the one a running tool set (a Subagent), else as a new
+trace. Inside it, each model request is a ``generate-response`` generation and
+each client tool call a sibling of the generation that requested it, typed as
+the registry says (``ToolRegistry.trace_kind``).
 """
 
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from contextlib import aclosing
 from typing import Any, Protocol
 
 from app.core.config import ModelPrice
 from app.core.ports import (
     ApiMessage,
     ContentBlock,
+    GenerationFacts,
     ModelClient,
     ModelRequest,
     ModelResponse,
+    Span,
+    Tracer,
 )
 from app.services.agent.calls import AgentRunStore, ToolCall, current_call
 from app.services.agent.events import (
@@ -57,6 +67,7 @@ from app.services.agent.events import (
 )
 from app.services.agent.spec import AgentSpec
 from app.services.agent.tool import ToolOutcome, error_outcome
+from app.services.agent.tracing import NOOP_TRACER, RunObserver, current_span
 from app.services.agent.usage import RequestMetadata, cost_usd
 
 logger = logging.getLogger(__name__)
@@ -87,10 +98,14 @@ class MessageSink(Protocol):
 
 class AgentLoop:
     def __init__(
-        self, model_client: ModelClient, prices: Mapping[str, ModelPrice]
+        self,
+        model_client: ModelClient,
+        prices: Mapping[str, ModelPrice],
+        tracer: Tracer = NOOP_TRACER,
     ) -> None:
         self._model = model_client
         self._prices = prices
+        self._tracer = tracer
 
     async def run(
         self,
@@ -98,14 +113,47 @@ class AgentLoop:
         history: list[ApiMessage],
         sink: MessageSink,
         runs: AgentRunStore | None = None,
+        span: Span | None = None,
     ) -> AsyncIterator[SubagentEvent]:
         """Run ``spec`` from ``history``. ``runs`` stores the Subagent runs
-        its tools start."""
+        its tools start; ``span`` is the parent of this run's span."""
+        attributes: dict[str, Any] = {"model": spec.model, "effort": spec.effort}
+        parent = span or current_span.get()
+        if parent is None:
+            agent = self._tracer.trace(spec.name, kind="agent", input=history[-1:])
+        else:
+            agent = parent.child(
+                spec.name, "agent", input=history[-1:], metadata=attributes
+            )
+        observer = RunObserver()
+        try:
+            async with aclosing(self._run(spec, history, sink, runs, agent)) as events:
+                async for event in events:
+                    observer.observe(event)
+                    yield event
+        except BaseException as exc:
+            observer.interrupted(exc)
+            raise
+        finally:
+            agent.end(
+                output=observer.reply,
+                error=observer.error,
+                metadata=observer.metadata,
+            )
+
+    async def _run(
+        self,
+        spec: AgentSpec,
+        history: list[ApiMessage],
+        sink: MessageSink,
+        runs: AgentRunStore | None,
+        agent: Span,
+    ) -> AsyncGenerator[SubagentEvent]:
         messages = list(history)
         rounds = 0
         while True:
             response: ModelResponse | None = None
-            async for event in self._request(spec, messages, sink):
+            async for event in self._request(spec, messages, sink, agent):
                 if isinstance(event, ModelResponse):
                     response = event
                 else:
@@ -141,7 +189,7 @@ class AgentLoop:
             emitted: asyncio.Queue[SubagentEvent] = asyncio.Queue()
             gathered = asyncio.gather(
                 *(
-                    self._outcome(spec, call, pause, emitted, runs)
+                    self._outcome(spec, call, pause, emitted, runs, agent)
                     for call in calls
                     if call is not pause
                 )
@@ -178,17 +226,49 @@ class AgentLoop:
         pause: ContentBlock | None,
         emitted: asyncio.Queue[SubagentEvent],
         runs: AgentRunStore | None,
+        agent: Span,
     ) -> ToolOutcome:
-        # Each gathered call runs in its own task, so this setting is its own.
+        # Each gathered call runs in its own task, so these settings are its own.
         current_call.set(ToolCall(call["id"], emitted.put_nowait, runs))
-        if pause is not None and call["name"] == spec.pause_tool:
-            return spec.tools.validate(call) or error_outcome(
-                call["id"], ONE_PAUSE.format(name=spec.pause_tool)
+        kind = spec.tools.trace_kind(call["name"])
+        tool = (
+            None
+            if kind is None
+            else agent.child(
+                call["name"],
+                kind,
+                input=call.get("input"),
+                metadata={"tool_use_id": call["id"]},
             )
-        return await spec.tools.execute(call)
+        )
+        # A Subagent this call starts nests under its span, or, for a tool
+        # traced as no span of its own, directly under this agent.
+        current_span.set(tool or agent)
+        outcome: ToolOutcome | None = None
+        try:
+            if pause is not None and call["name"] == spec.pause_tool:
+                outcome = spec.tools.validate(call) or error_outcome(
+                    call["id"], ONE_PAUSE.format(name=spec.pause_tool)
+                )
+            else:
+                outcome = await spec.tools.execute(call)
+            return outcome
+        finally:
+            if tool is None:
+                pass
+            elif outcome is None:  # cancelled by Stop or a disconnect
+                tool.end(error="cancelled")
+            elif outcome.is_error:
+                tool.end(error=str(outcome.content))
+            else:
+                tool.end(output=outcome.content)
 
     async def _request(
-        self, spec: AgentSpec, messages: list[ApiMessage], sink: MessageSink
+        self,
+        spec: AgentSpec,
+        messages: list[ApiMessage],
+        sink: MessageSink,
+        agent: Span,
     ) -> AsyncIterator[TextDeltaEvent | ErrorEvent | UsageEvent | ModelResponse]:
         """Stream one response, store it, and yield it last."""
         request = ModelRequest(
@@ -199,6 +279,15 @@ class AgentLoop:
             max_tokens=spec.max_tokens,
             tools=[*spec.tools.definitions(), *spec.server_tools],
             tool_choice=spec.tool_choice,
+        )
+        # Role-labelled and faithful to what the model saw, system prompt
+        # first, so Langfuse renders it as a conversation.
+        generation = agent.child(
+            "generate-response",
+            "generation",
+            input=[{"role": "system", "content": request.system}, *request.messages],
+            metadata={"effort": spec.effort, "max_tokens": spec.max_tokens},
+            model=spec.model,
         )
         started = time.perf_counter()
         first_token: float | None = None
@@ -211,12 +300,17 @@ class AgentLoop:
                     response = event
                 else:
                     yield TextDeltaEvent(event.text)
-        except Exception:
+        except Exception as exc:
             logger.exception("Model request failed for agent %s", spec.name)
+            generation.end(error=f"{type(exc).__name__}: {exc}")
             yield ErrorEvent(MODEL_FAILED)
             return
+        except BaseException:
+            generation.end(error="cancelled")
+            raise
         if response is None:
             logger.error("Model stream ended without a response")
+            generation.end(error="The stream ended without a response")
             yield ErrorEvent(MODEL_FAILED)
             return
 
@@ -228,6 +322,16 @@ class AgentLoop:
             time_to_first_token_ms=_ms(started, first_token or finished),
             total_ms=_ms(started, finished),
             cost_usd=cost_usd(response.usage, self._prices.get(response.model)),
+        )
+        generation.end(
+            output=response.content,
+            generation=GenerationFacts(
+                model=metadata.model,
+                usage=metadata.usage,
+                cost_usd=metadata.cost_usd,
+                time_to_first_token_ms=metadata.time_to_first_token_ms,
+                stop_reason=metadata.stop_reason,
+            ),
         )
         await sink.assistant(response.content, metadata)
         yield UsageEvent(

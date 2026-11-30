@@ -13,11 +13,19 @@ from app.core.container import build_container
 from app.main import create_app
 from app.services.agent.tool import Tool
 from tests.fakes.model import ScriptedModelClient
+from tests.fakes.tracer import RecordingTracer
 
 
 @pytest.fixture
 def model() -> ScriptedModelClient:
     return ScriptedModelClient()
+
+
+@pytest.fixture
+def tracer() -> RecordingTracer:
+    """Records spans; also keeps tests off a real Langfuse project even when
+    its keys are set in the shell."""
+    return RecordingTracer()
 
 
 @pytest.fixture
@@ -36,9 +44,14 @@ def settings(tmp_path: Path) -> Settings:
 
 @pytest.fixture
 async def client(
-    settings: Settings, model: ScriptedModelClient, extra_tools: Sequence[Tool]
+    settings: Settings,
+    model: ScriptedModelClient,
+    extra_tools: Sequence[Tool],
+    tracer: RecordingTracer,
 ) -> AsyncIterator[httpx.AsyncClient]:
-    container = build_container(settings, model_client=model, extra_tools=extra_tools)
+    container = build_container(
+        settings, model_client=model, tracer=tracer, extra_tools=extra_tools
+    )
     app = create_app(container)
     await container.database.create_all()
     transport = httpx.ASGITransport(app=app)

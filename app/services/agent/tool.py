@@ -15,7 +15,7 @@ from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel, ValidationError
 
-from app.core.ports import ContentBlock
+from app.core.ports import ContentBlock, SpanKind
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +24,11 @@ TOOL_FAILED = "The tool failed. Do not retry it with the same input."
 
 class Tool(Protocol):
     """One client tool. ``run`` returns a JSON-serializable value or a
-    ``BlockResult``."""
+    ``BlockResult``.
+
+    A tool may also set ``trace_kind`` (a ``SpanKind``, or ``None``) to say
+    how its calls are traced; see ``ToolRegistry.trace_kind``.
+    """
 
     name: str
     description: str
@@ -77,6 +81,17 @@ class ToolRegistry:
             }
             for tool in self._tools.values()
         ]
+
+    def trace_kind(self, name: str) -> SpanKind | None:
+        """The observation type of a call to ``name`` (ADR-0008): ``tool`` by
+        default, ``retriever`` for a lookup, or ``None`` for a tool that only
+        starts a Subagent, whose ``agent`` observation then stands in its
+        place instead of nesting under a duplicate ``tool`` span."""
+        tool = self._tools.get(name)
+        if tool is None:
+            return "tool"
+        kind: SpanKind | None = getattr(tool, "trace_kind", "tool")
+        return kind
 
     def validate(self, block: ContentBlock) -> ToolOutcome | None:
         """The ``is_error`` outcome a call would get for an unknown tool or

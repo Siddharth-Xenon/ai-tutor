@@ -1,4 +1,8 @@
 {
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
   "hooks": {
     "PostToolUse": [
       {
@@ -20,7 +24,7 @@
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR/.venv/Scripts/python.exe\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_on_stop.py\"",
             "timeout": 180,
-            "statusMessage": "pyright + import-linter"
+            "statusMessage": "ruff + pyright + import-linter"
           }
         ]
       }

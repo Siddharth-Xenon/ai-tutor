@@ -1,4 +1,4 @@
-"""The five ports: the only way the application core talks to the outside world.
+"""The six ports: the only way the application core talks to the outside world.
 
 Each port has one production adapter in ``app/clients/`` and one fake in
 ``tests/fakes/``. Only ``core/container.py`` chooses which one is used.
@@ -6,7 +6,7 @@ Each port has one production adapter in ``app/clients/`` and one fake in
 
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 type ContentBlock = dict[str, Any]
 """One Messages API content block, exactly as the API produced it (ADR-0002)."""
@@ -158,3 +158,80 @@ class Extractor(Protocol):
     """Pulls text out of an uploaded file."""
 
     async def extract(self, path: str) -> list[ExtractedPage]: ...
+
+
+# ---------------------------------------------------------------------------
+# Tracer (ADR-0008). Optional: with tracing off the container passes the
+# no-op tracer from ``app.services.agent.tracing``.
+# ---------------------------------------------------------------------------
+type SpanKind = Literal["span", "agent", "tool", "retriever", "generation"]
+"""Langfuse observation types: give each step its most specific one."""
+
+
+@dataclass(frozen=True, slots=True)
+class GenerationFacts:
+    """What one model request cost and how long the User waited.
+
+    The app's own figures (``app.services.agent.usage``) are sent as they are,
+    so the tracing backend shows the same cost as the database even for models
+    it has no price for (DeepSeek through the Anthropic API, ADR-0007).
+    """
+
+    model: str
+    usage: dict[str, int]
+    cost_usd: float | None
+    time_to_first_token_ms: int
+    stop_reason: str | None
+
+
+class Span(Protocol):
+    """One open observation. Parents are explicit handles, never ambient
+    context: agent runs are async generators, and a context set in one would
+    leak across its ``yield``s into the consumer.
+
+    Every method is synchronous and must not block or raise: adapters buffer
+    and export in the background, and a tracing failure never fails a turn.
+    """
+
+    def child(
+        self,
+        name: str,
+        kind: SpanKind,
+        *,
+        input: Any = None,
+        metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+    ) -> Span: ...
+
+    def end(
+        self,
+        *,
+        output: Any = None,
+        error: str | None = None,
+        generation: GenerationFacts | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Close the span. ``error`` marks it failed; ``generation`` records
+        a model request's facts; ``metadata`` adds to what it started with.
+        Call exactly once."""
+        ...
+
+
+class Tracer(Protocol):
+    """Starts traces: one per Tutor turn, or per agent run with no parent."""
+
+    def trace(
+        self,
+        name: str,
+        *,
+        kind: SpanKind = "span",
+        session_id: str | None = None,
+        input: Any = None,
+    ) -> Span:
+        """The root span of a new trace. ``session_id`` groups traces (the
+        Conversation id groups every turn of one Conversation)."""
+        ...
+
+    def shutdown(self) -> None:
+        """Export everything buffered. Blocks: call it off the event loop."""
+        ...

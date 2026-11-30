@@ -4,6 +4,7 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
+from app.core.ports import SpanKind
 from app.services.agent.tool import BlockResult
 from app.services.rag.retrieval import LibrarySearch, Passage
 
@@ -26,6 +27,7 @@ def citation_source(passage: Passage) -> str:
 
 class SearchSources:
     name = "search_sources"
+    trace_kind: ClassVar[SpanKind] = "retriever"
     description = (
         "Search the User's uploaded Sources (their Library) and return the most "
         "relevant passages, each citable at page level. Use it when the User "

@@ -9,9 +9,13 @@ Every run starts with tail repair (``app.services.agent.repair``), so a turn
 cut short by Stop, a disconnect, a crash or ``max_tokens`` can always be
 continued. A new User message after a failed turn is stored as a second
 consecutive user-role message, which the API accepts (spike 05, Q1).
+
+Each turn is one trace (ADR-0008) in the Conversation's session: the Tutor's
+run, any Grader runs and the Researcher runs its tools start all nest in it.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing
 from dataclasses import replace
 from typing import Any
 
@@ -24,7 +28,7 @@ from app.core.exceptions import (
     NoPendingQuizError,
     QuizPendingError,
 )
-from app.core.ports import ApiMessage, ContentBlock, ModelClient
+from app.core.ports import ApiMessage, ContentBlock, ModelClient, Span, Tracer
 from app.repositories.agent_runs import AgentRunRepository
 from app.repositories.concepts import ConceptRepository
 from app.repositories.conversations import ConversationRepository
@@ -42,6 +46,7 @@ from app.services.agent.repair import tail_repair
 from app.services.agent.spec import AgentSpec
 from app.services.agent.subagent import SubagentRunner, merge
 from app.services.agent.tool import ToolRegistry
+from app.services.agent.tracing import NOOP_TRACER, RunObserver
 from app.services.agent.usage import RequestMetadata, to_json
 from app.services.learning.grader import Grader, GradeVerdict, verdict_of
 from app.services.tutor.context import (
@@ -72,9 +77,11 @@ class TutorTurn:
         model_client: ModelClient,
         settings: Settings,
         tools: ToolRegistry,
+        tracer: Tracer = NOOP_TRACER,
     ) -> None:
         self._database = database
-        self._loop = AgentLoop(model_client, settings.prices)
+        self._tracer = tracer
+        self._loop = AgentLoop(model_client, settings.prices, tracer)
         self._spec: AgentSpec = tutor_spec(settings, tools)
         self._grader = Grader(SubagentRunner(self._loop), settings)
         self._context_max_concepts = settings.context_max_concepts
@@ -86,7 +93,12 @@ class TutorTurn:
         anything streams, so the caller can answer with a plain 404 or 409.
         """
         history = await self._prepare(conversation_id, text)
-        return self._run(conversation_id, history)
+        return self._traced(
+            "tutor-turn",
+            conversation_id,
+            text,
+            lambda span: self._run(conversation_id, history, span),
+        )
 
     async def retry(self, conversation_id: str) -> AsyncIterator[TutorEvent]:
         """Re-run from stored history, adding no message (after tail repair).
@@ -95,7 +107,12 @@ class TutorTurn:
         anything streams.
         """
         history = await self._prepare(conversation_id, None)
-        return self._run(conversation_id, history)
+        return self._traced(
+            "retry-turn",
+            conversation_id,
+            None,
+            lambda span: self._run(conversation_id, history, span),
+        )
 
     async def answer_quiz(
         self,
@@ -124,12 +141,53 @@ class TutorTurn:
                 quiz = AskQuizInput.model_validate(pending.quiz)
                 check_answers(quiz, answers)
                 briefs = free_text_briefs(quiz, answers)
+            submitted = answers if answers is not None else "skipped"
             if not briefs:
                 result = await resolve_quiz(session, pending, answers)
                 history = await self._history(repository, conversation_id)
-                return self._resume(conversation_id, tool_use_id, result, history)
+                return self._traced(
+                    "answer-quiz",
+                    conversation_id,
+                    submitted,
+                    lambda span: self._resume(
+                        conversation_id, tool_use_id, result, history, span
+                    ),
+                )
         assert answers is not None
-        return self._grade_and_resume(conversation_id, tool_use_id, answers, briefs)
+        return self._traced(
+            "answer-quiz",
+            conversation_id,
+            submitted,
+            lambda span: self._grade_and_resume(
+                conversation_id, tool_use_id, answers, briefs, span
+            ),
+        )
+
+    async def _traced(
+        self,
+        name: str,
+        conversation_id: str,
+        user_input: object,
+        body: Callable[[Span], AsyncGenerator[TutorEvent]],
+    ) -> AsyncIterator[TutorEvent]:
+        """Stream ``body`` inside a new trace. The trace opens on the first
+        read, so a stream that is never read leaves no trace."""
+        root = self._tracer.trace(name, session_id=conversation_id, input=user_input)
+        observer = RunObserver()
+        try:
+            async with aclosing(body(root)) as events:
+                async for event in events:
+                    observer.observe(event)
+                    yield event
+        except BaseException as exc:
+            observer.interrupted(exc)
+            raise
+        finally:
+            root.end(
+                output=observer.reply,
+                error=observer.error,
+                metadata=observer.metadata,
+            )
 
     async def _grade_and_resume(
         self,
@@ -137,12 +195,13 @@ class TutorTurn:
         tool_use_id: str,
         answers: list[QuizAnswer],
         briefs: dict[int, str],
-    ) -> AsyncIterator[TutorEvent]:
+        span: Span,
+    ) -> AsyncGenerator[TutorEvent]:
         store = _AgentRunStore(self._database, conversation_id)
         verdicts: dict[int, GradeVerdict | None] = {}
 
         async def graded(index: int, brief: str) -> AsyncIterator[SubagentEvent]:
-            async for event in self._grader.run(store, tool_use_id, brief):
+            async for event in self._grader.run(store, tool_use_id, brief, span):
                 if isinstance(event, SubagentEndEvent):
                     verdicts[index] = verdict_of(event)
                 yield event
@@ -157,7 +216,8 @@ class TutorTurn:
                 raise NoPendingQuizError()
             result = await resolve_quiz(session, pending, answers, verdicts)
             history = await self._history(repository, conversation_id)
-        async for event in self._resume(conversation_id, tool_use_id, result, history):
+        resumed = self._resume(conversation_id, tool_use_id, result, history, span)
+        async for event in resumed:
             yield event
 
     async def _resume(
@@ -166,20 +226,22 @@ class TutorTurn:
         tool_use_id: str,
         result: dict[str, Any],
         history: list[ApiMessage],
-    ) -> AsyncIterator[TutorEvent]:
+        span: Span,
+    ) -> AsyncGenerator[TutorEvent]:
         yield ToolResultEvent(tool_use_id, result, is_error=False)
-        async for event in self._run(conversation_id, history):
+        async for event in self._run(conversation_id, history, span):
             yield event
 
     async def _run(
-        self, conversation_id: str, history: list[ApiMessage]
-    ) -> AsyncIterator[TutorEvent]:
+        self, conversation_id: str, history: list[ApiMessage], span: Span
+    ) -> AsyncGenerator[TutorEvent]:
         """The loop's events, with the answer key removed from the Quiz."""
         events = self._loop.run(
             self._spec,
             history,
             _ConversationSink(self._database, conversation_id),
             _AgentRunStore(self._database, conversation_id),
+            span,
         )
         async for event in events:
             if isinstance(event, ToolCallEvent) and event.tool == ASK_QUIZ:

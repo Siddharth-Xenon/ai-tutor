@@ -12,6 +12,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, Field
 
 from app.core.config import Settings
+from app.core.ports import Span
 from app.services.agent.events import SubagentEndEvent, SubagentEvent
 from app.services.agent.spec import AgentSpec
 from app.services.agent.subagent import AgentRunStore, SubagentRunner
@@ -79,9 +80,13 @@ class Grader:
         self._spec = grader_spec(settings)
 
     def run(
-        self, store: AgentRunStore, parent_tool_use_id: str, brief: str
+        self,
+        store: AgentRunStore,
+        parent_tool_use_id: str,
+        brief: str,
+        span: Span | None = None,
     ) -> AsyncIterator[SubagentEvent]:
-        return self._runner.run(self._spec, brief, parent_tool_use_id, store)
+        return self._runner.run(self._spec, brief, parent_tool_use_id, store, span)
 
 
 def verdict_of(end: SubagentEndEvent) -> GradeVerdict | None:

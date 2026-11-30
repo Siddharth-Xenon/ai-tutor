@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from app.core.database import Database
 from app.repositories.concepts import ConceptRepository
 from app.services.learning.concepts import concept_key, display_name
+from app.services.learning.mastery import MasteryState, apply_event
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,7 +20,7 @@ class ConceptMastery:
 
 
 def mastery_after_explained(mastery: str) -> str:
-    return "introduced" if mastery == "unseen" else mastery
+    return apply_event(MasteryState(mastery, 0), "explained").mastery
 
 
 class ExplainedRecorder:

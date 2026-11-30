@@ -23,6 +23,7 @@ from app.services.rag.indexing import LibraryIndex, ReindexService
 from app.services.rag.ingestion import IngestionService
 from app.services.rag.retrieval import LibrarySearch
 from app.services.tutor.conversations import ConversationService
+from app.services.tutor.quiz import AskQuiz
 from app.services.tutor.tools.mark_explained import MarkExplained
 from app.services.tutor.tools.search_sources import SearchSources
 from app.services.tutor.turn import TutorTurn
@@ -99,6 +100,7 @@ def build_container(
         [
             MarkExplained(ExplainedRecorder(database)),
             SearchSources(LibrarySearch(database, vectorizer, store)),
+            AskQuiz(),
             *extra_tools,
         ]
     )

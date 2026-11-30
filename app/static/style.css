@@ -40,3 +40,9 @@ body { margin: 0; height: 100vh; display: flex; font: 15px/1.5 system-ui, sans-s
   text-decoration: none;
   opacity: 0.8;
 }
+
+.quiz-card { border: 1px solid #c9c9d6; border-radius: 8px; padding: 12px; margin: 8px 0; }
+.quiz-card h3 { margin: 0 0 8px; font-size: 1rem; }
+.quiz-question { margin-bottom: 10px; }
+.quiz-option { display: block; margin: 4px 0; text-align: left; }
+.quiz-option.chosen { outline: 2px solid #4a6cf7; }

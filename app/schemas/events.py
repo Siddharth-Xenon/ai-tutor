@@ -45,6 +45,15 @@ class ErrorPayload(BaseModel):
     message: str
 
 
+class QuizPendingPayload(BaseModel):
+    """The run paused on a Quiz. ``questions`` have no answer key."""
+
+    run_id: str | None
+    tool_use_id: str
+    concept: Any
+    questions: Any
+
+
 class ServerToolPayload(BaseModel):
     run_id: str | None
     id: str

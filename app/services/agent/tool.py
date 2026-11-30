@@ -74,6 +74,18 @@ class ToolRegistry:
             for tool in self._tools.values()
         ]
 
+    def validate(self, block: ContentBlock) -> ToolOutcome | None:
+        """The ``is_error`` outcome a call would get for an unknown tool or
+        invalid input, or ``None`` when it would run."""
+        tool = self._tools.get(block["name"])
+        if tool is None:
+            return _error(block["id"], f"Unknown tool {block['name']!r}.")
+        try:
+            tool.input_model.model_validate(block.get("input") or {})
+        except ValidationError as exc:
+            return _error(block["id"], _invalid(exc))
+        return None
+
     async def execute(self, block: ContentBlock) -> ToolOutcome:
         """Run one ``tool_use`` block. Never raises."""
         tool_use_id: str = block["id"]
@@ -83,12 +95,7 @@ class ToolRegistry:
         try:
             parsed = tool.input_model.model_validate(block.get("input") or {})
         except ValidationError as exc:
-            # Field paths and messages only: the input itself is not echoed.
-            problems = "; ".join(
-                f"{'.'.join(str(p) for p in e['loc']) or 'input'}: {e['msg']}"
-                for e in exc.errors()
-            )
-            return _error(tool_use_id, f"Invalid input. {problems}")
+            return _error(tool_use_id, _invalid(exc))
         try:
             result = await tool.run(parsed)
         except Exception:
@@ -113,6 +120,20 @@ class ToolRegistry:
             content=result,
             is_error=False,
         )
+
+
+def _invalid(exc: ValidationError) -> str:
+    # Field paths and messages only: the input itself is not echoed.
+    problems = "; ".join(
+        f"{'.'.join(str(p) for p in e['loc']) or 'input'}: {e['msg']}"
+        for e in exc.errors()
+    )
+    return f"Invalid input. {problems}"
+
+
+def error_outcome(tool_use_id: str, message: str) -> ToolOutcome:
+    """An ``is_error`` result with a message safe to show."""
+    return _error(tool_use_id, message)
 
 
 def _error(tool_use_id: str, message: str) -> ToolOutcome:

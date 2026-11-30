@@ -8,11 +8,12 @@ from fastapi.responses import StreamingResponse
 from app.api.deps import ConversationsDep, TutorTurnDep
 from app.api.sse import sse_stream
 from app.schemas.conversation import (
+    AnswerQuiz,
     ConversationDetailOut,
     ConversationOut,
     SendMessage,
 )
-from app.services.agent.events import RunEvent
+from app.services.tutor.turn import TutorEvent
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -73,7 +74,28 @@ async def retry_turn(conversation_id: str, turn: TutorTurnDep) -> StreamingRespo
     return _event_stream(await turn.retry(conversation_id))
 
 
-def _event_stream(events: AsyncIterator[RunEvent]) -> StreamingResponse:
+@router.post(
+    "/{conversation_id}/quiz",
+    response_class=StreamingResponse,
+    status_code=status.HTTP_200_OK,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def answer_quiz(
+    conversation_id: str, body: AnswerQuiz, turn: TutorTurnDep
+) -> StreamingResponse:
+    """Answer or skip the pending Quiz, then stream the resumed reply.
+
+    Grading happens before the stream opens: no pending Quiz with that id is a
+    409, an option that does not exist a 422, and either leaves the Quiz
+    pending.
+    """
+    options = None if body.skipped else [a.option for a in body.answers]
+    return _event_stream(
+        await turn.answer_quiz(conversation_id, body.tool_use_id, options)
+    )
+
+
+def _event_stream(events: AsyncIterator[TutorEvent]) -> StreamingResponse:
     return StreamingResponse(
         sse_stream(events),
         media_type="text/event-stream",

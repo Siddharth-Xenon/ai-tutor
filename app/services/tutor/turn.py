@@ -12,17 +12,29 @@ consecutive user-role message, which the API accepts (spike 05, Q1).
 """
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.database import Database
-from app.core.exceptions import ConversationNotFoundError
+from app.core.exceptions import (
+    ConversationNotFoundError,
+    NoPendingQuizError,
+    QuizPendingError,
+)
 from app.core.ports import ApiMessage, ContentBlock, ModelClient
 from app.repositories.concepts import ConceptRepository
 from app.repositories.conversations import ConversationRepository
+from app.repositories.quizzes import PendingQuizRepository
 from app.repositories.sources import SourceRepository
-from app.services.agent.events import RunEvent
+from app.services.agent.events import (
+    PausedEvent,
+    RunEvent,
+    ToolCallEvent,
+    ToolResultEvent,
+)
 from app.services.agent.loop import AgentLoop
 from app.services.agent.repair import tail_repair
 from app.services.agent.spec import AgentSpec
@@ -34,7 +46,10 @@ from app.services.tutor.context import (
     to_api_history,
 )
 from app.services.tutor.conversations import title_from_message
+from app.services.tutor.quiz import ASK_QUIZ, QuizPendingEvent, redact, resolve_quiz
 from app.services.tutor.specs import tutor_spec
+
+type TutorEvent = RunEvent | QuizPendingEvent
 
 
 class TutorTurn:
@@ -50,28 +65,79 @@ class TutorTurn:
         self._spec: AgentSpec = tutor_spec(settings, tools)
         self._context_max_concepts = settings.context_max_concepts
 
-    async def start(self, conversation_id: str, text: str) -> AsyncIterator[RunEvent]:
+    async def start(self, conversation_id: str, text: str) -> AsyncIterator[TutorEvent]:
         """Store the User's message now, then return the reply's event stream.
 
-        Raises ``ConversationNotFoundError`` before anything streams, so the
-        caller can answer with a plain 404.
+        Raises ``ConversationNotFoundError`` or ``QuizPendingError`` before
+        anything streams, so the caller can answer with a plain 404 or 409.
         """
         history = await self._prepare(conversation_id, text)
         return self._run(conversation_id, history)
 
-    async def retry(self, conversation_id: str) -> AsyncIterator[RunEvent]:
+    async def retry(self, conversation_id: str) -> AsyncIterator[TutorEvent]:
         """Re-run from stored history, adding no message (after tail repair).
 
-        Raises ``ConversationNotFoundError`` before anything streams.
+        Raises ``ConversationNotFoundError`` or ``QuizPendingError`` before
+        anything streams.
         """
         history = await self._prepare(conversation_id, None)
         return self._run(conversation_id, history)
 
-    def _run(
+    async def answer_quiz(
+        self, conversation_id: str, tool_use_id: str, options: list[int] | None
+    ) -> AsyncIterator[TutorEvent]:
+        """Grade the pending Quiz (``options=None`` skips it) and resume.
+
+        Grades, Learning Events, the resume message and clearing the pending
+        Quiz commit in one Unit of Work, before anything streams; a failure
+        rolls all of it back and leaves the Quiz pending.
+        """
+        async with self._database.unit_of_work() as session:
+            repository = ConversationRepository(session)
+            if await repository.get(conversation_id) is None:
+                raise ConversationNotFoundError(conversation_id)
+            pending = await PendingQuizRepository(session).get(conversation_id)
+            if pending is None or pending.tool_use_id != tool_use_id:
+                raise NoPendingQuizError()
+            result = await resolve_quiz(session, pending, options)
+            history = await self._history(repository, conversation_id)
+        return self._resume(conversation_id, tool_use_id, result, history)
+
+    async def _resume(
+        self,
+        conversation_id: str,
+        tool_use_id: str,
+        result: dict[str, Any],
+        history: list[ApiMessage],
+    ) -> AsyncIterator[TutorEvent]:
+        yield ToolResultEvent(tool_use_id, result, is_error=False)
+        async for event in self._run(conversation_id, history):
+            yield event
+
+    async def _run(
         self, conversation_id: str, history: list[ApiMessage]
-    ) -> AsyncIterator[RunEvent]:
-        return self._loop.run(
+    ) -> AsyncIterator[TutorEvent]:
+        """The loop's events, with the answer key removed from the Quiz."""
+        events = self._loop.run(
             self._spec, history, _ConversationSink(self._database, conversation_id)
+        )
+        async for event in events:
+            if isinstance(event, ToolCallEvent) and event.tool == ASK_QUIZ:
+                yield replace(event, input=redact(event.input))
+            elif isinstance(event, PausedEvent):
+                yield QuizPendingEvent(event.tool_use_id, redact(event.input))
+            else:
+                yield event
+
+    @staticmethod
+    async def _history(
+        repository: ConversationRepository, conversation_id: str
+    ) -> list[ApiMessage]:
+        return to_api_history(
+            [
+                {"role": m.role, "content": m.content}
+                for m in await repository.messages(conversation_id)
+            ]
         )
 
     async def _prepare(
@@ -84,6 +150,8 @@ class TutorTurn:
             conversation = await repository.get(conversation_id)
             if conversation is None:
                 raise ConversationNotFoundError(conversation_id)
+            if await PendingQuizRepository(session).get(conversation_id) is not None:
+                raise QuizPendingError()
             stored = [
                 {"role": m.role, "content": m.content}
                 for m in await repository.messages(conversation_id)
@@ -102,12 +170,7 @@ class TutorTurn:
                 # Only a new User message gets a context message; a retry
                 # re-runs the stored history and must not add one.
                 await self._add_context_if_changed(session, repository, conversation_id)
-            return to_api_history(
-                [
-                    {"role": m.role, "content": m.content}
-                    for m in await repository.messages(conversation_id)
-                ]
-            )
+            return await self._history(repository, conversation_id)
 
     async def _add_context_if_changed(
         self,
@@ -162,4 +225,11 @@ class _ConversationSink:
         async with self._database.unit_of_work() as session:
             await ConversationRepository(session).add_message(
                 self._conversation_id, "user", content
+            )
+
+    async def pause(self, call: ContentBlock, held: list[ContentBlock]) -> None:
+        """Save the pending Quiz: its call, full input and the held results."""
+        async with self._database.unit_of_work() as session:
+            await PendingQuizRepository(session).add(
+                self._conversation_id, call["id"], call.get("input") or {}, held
             )

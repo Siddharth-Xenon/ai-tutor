@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from app.schemas.events import (
     ErrorPayload,
     NoticePayload,
+    QuizPendingPayload,
     ServerToolPayload,
     TextDeltaPayload,
     ThinkingSummaryPayload,
@@ -17,7 +18,7 @@ from app.schemas.events import (
 from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
-    RunEvent,
+    PausedEvent,
     ServerToolEvent,
     TextDeltaEvent,
     ThinkingSummaryEvent,
@@ -25,9 +26,11 @@ from app.services.agent.events import (
     ToolResultEvent,
     TurnEndEvent,
 )
+from app.services.tutor.quiz import QuizPendingEvent
+from app.services.tutor.turn import TutorEvent
 
 
-def _payload(event: RunEvent) -> BaseModel:
+def _payload(event: TutorEvent) -> BaseModel:
     match event:
         case TextDeltaEvent(text=text, run_id=run_id):
             return TextDeltaPayload(run_id=run_id, text=text)
@@ -56,12 +59,22 @@ def _payload(event: RunEvent) -> BaseModel:
             return TurnEndPayload(run_id=run_id, stop_reason=stop_reason)
         case ErrorEvent(message=message, run_id=run_id):
             return ErrorPayload(run_id=run_id, message=message)
+        case PausedEvent():
+            # The Tutor maps its pause to QuizPendingEvent, redacted, first.
+            raise ValueError("A raw pause must not reach the browser")
+        case QuizPendingEvent(tool_use_id=tool_use_id, quiz=quiz, run_id=run_id):
+            return QuizPendingPayload(
+                run_id=run_id,
+                tool_use_id=tool_use_id,
+                concept=quiz.get("concept"),
+                questions=quiz.get("questions"),
+            )
 
 
-def encode(event: RunEvent) -> str:
+def encode(event: TutorEvent) -> str:
     return f"event: {event.name}\ndata: {_payload(event).model_dump_json()}\n\n"
 
 
-async def sse_stream(events: AsyncIterator[RunEvent]) -> AsyncIterator[str]:
+async def sse_stream(events: AsyncIterator[TutorEvent]) -> AsyncIterator[str]:
     async for event in events:
         yield encode(event)

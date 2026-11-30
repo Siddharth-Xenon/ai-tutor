@@ -48,3 +48,6 @@ Thumbs.db
 Desktop.ini
 .scratch
 .import_linter_cache
+
+# Eval corpus PDFs: © NCERT, kept local; evals/corpus/SOURCES.md lists URLs and hashes
+evals/corpus/*.pdf

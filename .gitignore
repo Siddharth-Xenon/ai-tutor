@@ -13,6 +13,8 @@ data/*
 *.sqlite3
 *.db-wal
 *.db-shm
+# Demo mode's recorded fixture is committed (scripts/record_demo.py)
+!demo/fixture.db
 
 # Per-run eval output (summaries go in evals/results/)
 evals/runs/*

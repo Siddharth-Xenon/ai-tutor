@@ -95,11 +95,8 @@ def script(messages: list[dict[str, Any]]) -> list[PlaybackStep]:
                 quiz = quizzes[block["tool_use_id"]]
                 result = json.loads(block["content"][0]["text"])
                 steps.append(PlaybackStep("quiz", answers=_answers(quiz, result)))
-            elif (
-                kind == "text"
-                and message["role"] == "user"
-                and not str(block.get("text", "")).startswith("<context>")
-            ):
+            elif kind == "text" and message["role"] == "user":
+                # Context messages have CONTEXT_ROLE: user-role text is the User's.
                 steps.append(PlaybackStep("message", text=block["text"]))
     return steps
 

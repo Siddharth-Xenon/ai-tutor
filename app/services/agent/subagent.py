@@ -123,10 +123,8 @@ class SubagentRunner:
 
 
 def _is_final(spec: AgentSpec, event: ToolCallEvent) -> bool:
-    if event.tool != spec.final_tool:
-        return False
     block = {"id": event.id, "name": event.tool, "input": event.input}
-    return spec.tools.validate(block) is None
+    return spec.first_valid_call([block], spec.final_tool) is not None
 
 
 async def merge[T](streams: Sequence[AsyncIterator[T]]) -> AsyncIterator[T]:

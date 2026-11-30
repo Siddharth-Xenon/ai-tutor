@@ -190,10 +190,10 @@ class AgentLoop:
 
             for call in calls:
                 yield ToolCallEvent(call["id"], call["name"], call.get("input"))
-            if _final_call(spec, calls) is not None:
+            if spec.first_valid_call(calls, spec.final_tool) is not None:
                 yield TurnEndEvent(stop)
                 return
-            pause = _pause_call(spec, calls)
+            pause = spec.first_valid_call(calls, spec.pause_tool)
             emitted: asyncio.Queue[SubagentEvent] = asyncio.Queue()
             gathered = asyncio.gather(
                 *(
@@ -365,35 +365,6 @@ async def _drain[T](
             getter.cancel()
     while not queue.empty():
         yield queue.get_nowait()
-
-
-def _final_call(spec: AgentSpec, calls: list[ContentBlock]) -> ContentBlock | None:
-    """The first valid call to the spec's final tool, if any."""
-    if spec.final_tool is None:
-        return None
-    return next(
-        (
-            call
-            for call in calls
-            if call["name"] == spec.final_tool and spec.tools.validate(call) is None
-        ),
-        None,
-    )
-
-
-def _pause_call(spec: AgentSpec, calls: list[ContentBlock]) -> ContentBlock | None:
-    """The first call to the pause tool whose input is valid, if any. An
-    invalid one runs through the registry and gets its ``is_error`` result."""
-    if spec.pause_tool is None:
-        return None
-    return next(
-        (
-            call
-            for call in calls
-            if call["name"] == spec.pause_tool and spec.tools.validate(call) is None
-        ),
-        None,
-    )
 
 
 def _server_tool_events(content: list[ContentBlock]) -> list[ServerToolEvent]:

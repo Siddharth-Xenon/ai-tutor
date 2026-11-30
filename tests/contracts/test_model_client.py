@@ -1,8 +1,7 @@
 """Seam 2: every ``ModelClient`` streams to the same final blocks, stop reason
-and usage. Runs against the fake always and the Anthropic adapter when a key is
-present (it spends a few cents)."""
+and usage. Runs against the fake and replay clients; the Anthropic adapter case
+is an integration test (``pytest -m integration``, a few cents)."""
 
-import os
 from collections.abc import Callable
 
 import pytest
@@ -11,6 +10,7 @@ from app.core.config import Settings
 from app.core.container import build_model_client, build_replay_model_client
 from app.core.ports import ModelClient, ModelRequest, ModelResponse, TextDelta
 from app.services.agent.recording import Recording
+from tests.contracts.conftest import live
 from tests.fakes.model import ScriptedModelClient, ScriptedReply
 
 USAGE_KEYS = {
@@ -52,9 +52,15 @@ def _anthropic() -> ModelClient:
     return build_model_client(Settings())
 
 
-CLIENTS = [pytest.param(_fake, id="fake"), pytest.param(_replay, id="replay")]
-if os.environ.get("ANTHROPIC_API_KEY") or Settings().anthropic_api_key:
-    CLIENTS.append(pytest.param(_anthropic, id="anthropic"))
+CLIENTS = [
+    pytest.param(_fake, id="fake"),
+    pytest.param(_replay, id="replay"),
+    pytest.param(
+        _anthropic,
+        id="anthropic",
+        marks=live(Settings().anthropic_api_key, "ANTHROPIC_API_KEY"),
+    ),
+]
 
 
 @pytest.mark.parametrize("make_client", CLIENTS)

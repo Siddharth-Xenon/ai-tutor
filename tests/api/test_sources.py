@@ -1,60 +1,19 @@
 """Seam 1: upload Sources through the real app with a fake ``Extractor``."""
 
-from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
 import httpx
-import pytest
 
 from app.core.config import Settings
-from app.core.container import Container, build_container
+from app.core.container import Container
 from app.core.exceptions import ExtractionError
 from app.main import create_app, prepare
+from tests.api.conftest import fake_container
 from tests.fakes.extractor import FakeExtractor, fake_document
-from tests.fakes.model import ScriptedModelClient
-from tests.fakes.vectors import FakeEmbedder, FakeVectorStore
 
 LECTURE = fake_document(
     ["# Closures\n\nA closure captures variables.", "", "## Scope\n\nLexical."]
 )
-
-
-@pytest.fixture
-def extractor() -> FakeExtractor:
-    return FakeExtractor()
-
-
-@pytest.fixture
-def settings(tmp_path: Path) -> Settings:
-    return Settings(
-        _env_file=None,  # pyright: ignore[reportCallIssue]
-        database_url=f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
-        upload_dir=str(tmp_path / "uploads"),
-    )
-
-
-@pytest.fixture
-async def container(
-    settings: Settings, extractor: FakeExtractor
-) -> AsyncIterator[Container]:
-    built = build_container(
-        settings,
-        model_client=ScriptedModelClient(),
-        extractor=extractor,
-        embedder=FakeEmbedder(),
-        vector_store=FakeVectorStore(),
-    )
-    await prepare(built)
-    yield built
-    await built.database.dispose()
-
-
-@pytest.fixture
-async def client(container: Container) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=create_app(container))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
 
 
 async def upload(
@@ -163,9 +122,7 @@ async def test_sources_left_processing_are_failed_interrupted_on_startup(
     await container.ingestion.upload("lecture3.pdf", LECTURE)
     await container.database.dispose()
 
-    restarted = build_container(
-        settings, model_client=ScriptedModelClient(), extractor=FakeExtractor()
-    )
+    restarted = fake_container(settings)
     await prepare(restarted)
     transport = httpx.ASGITransport(app=create_app(restarted))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:

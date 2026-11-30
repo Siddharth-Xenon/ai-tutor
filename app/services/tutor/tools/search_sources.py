@@ -4,7 +4,7 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
-from app.core.ports import SpanKind
+from app.core.ports import ContentBlock, SpanKind
 from app.services.agent.tool import BlockResult
 from app.services.rag.retrieval import LibrarySearch, Passage
 
@@ -19,6 +19,17 @@ class SearchSourcesInput(BaseModel):
         description="What to look for, phrased as the passage would say it.",
     )
     k: int = Field(default=5, ge=1, le=10, description="How many passages.")
+
+
+def search_result(source: str, title: str, text: str) -> ContentBlock:
+    """A ``search_result`` block the Tutor can cite natively."""
+    return {
+        "type": "search_result",
+        "source": source,
+        "title": title,
+        "content": [{"type": "text", "text": text}],
+        "citations": {"enabled": True},
+    }
 
 
 def citation_source(passage: Passage) -> str:
@@ -47,13 +58,9 @@ class SearchSources:
                 blocks=[{"type": "text", "text": NOTHING_FOUND}], trace=NOTHING_FOUND
             )
         blocks = [
-            {
-                "type": "search_result",
-                "source": citation_source(p),
-                "title": " > ".join(p.heading_path) or p.filename,
-                "content": [{"type": "text", "text": p.text}],
-                "citations": {"enabled": True},
-            }
+            search_result(
+                citation_source(p), " > ".join(p.heading_path) or p.filename, p.text
+            )
             for p in passages
         ]
         trace = [

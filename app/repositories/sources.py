@@ -73,6 +73,20 @@ class SourceRepository:
         )
         return result.scalars().all()
 
+    async def ready_sources_chunked_by_other_than(
+        self, chunker_version: str
+    ) -> Sequence[Source]:
+        """``ready`` Sources with any Chunk not cut by ``chunker_version``."""
+        outdated = select(Chunk.source_id).where(
+            Chunk.chunker_version != chunker_version
+        )
+        result = await self._session.execute(
+            select(Source)
+            .where(Source.status == "ready", Source.id.in_(outdated))
+            .order_by(Source.created_at, Source.id)
+        )
+        return result.scalars().all()
+
     async def ready_chunks_by_ids(
         self, chunk_ids: Sequence[int]
     ) -> dict[int, tuple[Chunk, str]]:

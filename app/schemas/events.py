@@ -4,6 +4,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from app.schemas.quiz import QuizQuestionOut
+
 
 class TextDeltaPayload(BaseModel):
     run_id: str | None
@@ -50,8 +52,8 @@ class QuizPendingPayload(BaseModel):
 
     run_id: str | None
     tool_use_id: str
-    concept: Any
-    questions: Any
+    concept: str
+    questions: list[QuizQuestionOut]
 
 
 class ServerToolPayload(BaseModel):
@@ -71,6 +73,14 @@ class SubagentStartPayload(BaseModel):
 class SubagentEndPayload(BaseModel):
     run_id: str
     status: str
+
+
+class ContextMessagePayload(BaseModel):
+    """The context message stored for this turn: the User's state as the
+    Tutor sees it."""
+
+    run_id: str | None
+    text: str
 
 
 class UsagePayload(BaseModel):

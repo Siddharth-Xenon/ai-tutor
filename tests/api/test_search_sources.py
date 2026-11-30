@@ -5,9 +5,13 @@ from typing import Any
 
 import httpx
 
-from tests.api.conftest import parse_sse, send
+from app.core.config import Settings
+from app.core.ports import VectorMatch
+from app.main import create_app, prepare
+from tests.api.conftest import fake_container, parse_sse, send
 from tests.fakes.extractor import FakeExtractor, fake_document
 from tests.fakes.model import ScriptedModelClient, ScriptedReply, ToolCall
+from tests.fakes.vectors import FakeVectorStore
 
 LECTURE = fake_document(
     [
@@ -157,3 +161,35 @@ def test_tutor_prompt_carries_the_knowledge_policy() -> None:
     assert "search_sources" in prompt
     assert "web_search" in prompt
     assert "own knowledge" in prompt.lower()
+
+
+class TopKStore(FakeVectorStore):
+    """Records how many candidates each query asks for."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.top_ks: list[int] = []
+
+    async def query(
+        self, namespace: str, vector: list[float], top_k: int
+    ) -> list[VectorMatch]:
+        self.top_ks.append(top_k)
+        return await super().query(namespace, vector, top_k)
+
+
+async def test_search_takes_n_candidates_from_config(
+    settings: Settings, model: ScriptedModelClient
+) -> None:
+    store = TopKStore()
+    container = fake_container(
+        settings.model_copy(update={"retrieval_top_n": 7}), model=model, store=store
+    )
+    await prepare(container)
+    transport = httpx.ASGITransport(app=create_app(container))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        await upload(c)
+        model.script(search("closure", k=1), ScriptedReply("Done."))
+        await send(c, await new_conversation(c), "Search")
+    await container.database.dispose()
+
+    assert store.top_ks == [7]

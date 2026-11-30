@@ -1,6 +1,7 @@
 """Seam 1: the client-tool loop and ``mark_explained``, through the real app."""
 
 import asyncio
+import sqlite3
 from collections.abc import Sequence
 from typing import Any
 
@@ -11,6 +12,7 @@ from pydantic import BaseModel
 from app.core.config import Settings
 from app.services.agent.tool import Tool
 from tests.api.conftest import parse_sse, send
+from tests.api.test_quiz import quiz
 from tests.fakes.model import ScriptedModelClient, ScriptedReply, ToolCall
 
 
@@ -84,7 +86,8 @@ async def test_tools_are_offered_with_eager_streaming_and_never_forced(
     assert "mark_explained" in tools
     assert tools["mark_explained"]["eager_input_streaming"] is True
     assert tools["mark_explained"]["input_schema"]["required"] == ["concept"]
-    assert all("tool_choice" not in t for t in request.tools)
+    # Only the Grader forces a tool (ADR-0007); the Tutor chooses its own.
+    assert request.tool_choice is None
 
 
 # ---------------------------------------------------------------------------
@@ -142,6 +145,63 @@ async def test_mark_explained_keeps_first_spelling_and_never_lowers_mastery(
     }
 
 
+@pytest.mark.parametrize(
+    ("correct_answers", "mastery"), [(1, "practicing"), (2, "mastered")]
+)
+async def test_mark_explained_never_lowers_practicing_or_mastered(
+    client: httpx.AsyncClient,
+    model: ScriptedModelClient,
+    correct_answers: int,
+    mastery: str,
+) -> None:
+    model.script(
+        ScriptedReply("", tool_calls=[quiz("Back Propagation", n=correct_answers)])
+    )
+    conversation = await new_conversation(client)
+    events = parse_sse(await send(client, conversation, "Quiz me"))
+    tool_use_id = events[-1][1]["tool_use_id"]
+    model.script(ScriptedReply("Well done."))
+    await client.post(
+        f"/api/v1/conversations/{conversation}/quiz",
+        json={
+            "tool_use_id": tool_use_id,
+            "answers": [{"option": 0}] * correct_answers,
+        },
+    )
+    model.script(
+        ScriptedReply("", tool_calls=explain("back propagation")),
+        ScriptedReply("Recap done."),
+    )
+
+    events = parse_sse(await send(client, conversation, "Recap it"))
+
+    (result,) = [d for n, d in events if n == "tool_result"]
+    assert result["content"] == {"concept": "Back Propagation", "mastery": mastery}
+
+
+def learning_events(settings: Settings) -> list[tuple[Any, ...]]:
+    # No API lists Learning Events yet, so read the rows directly.
+    db = settings.database_url.removeprefix("sqlite+aiosqlite:///")
+    with sqlite3.connect(db) as conn:
+        return conn.execute(
+            "SELECT concept_key, kind, origin, correct, tool_use_id"
+            " FROM learning_events"
+        ).fetchall()
+
+
+async def test_mark_explained_records_an_explained_event_from_the_tutor(
+    client: httpx.AsyncClient, model: ScriptedModelClient, settings: Settings
+) -> None:
+    model.script(ScriptedReply("", tool_calls=explain("Back Propagation")))
+    model.script(ScriptedReply("Ok."))
+
+    await send(client, await new_conversation(client), "Teach me")
+
+    assert learning_events(settings) == [
+        ("back propagation", "explained", "tutor", None, None)
+    ]
+
+
 @pytest.fixture
 def rendezvous() -> _Rendezvous:
     return _Rendezvous()
@@ -196,8 +256,14 @@ class TestToolErrors:
         assert all(r["is_error"] is True for r in results)
         assert "secret internals" not in str(events)
         assert events[-1] == ("turn_end", {"run_id": None, "stop_reason": "end_turn"})
-        # Invalid input never ran: no Concept called "42" was introduced.
         assert len(model.requests) == 2
+
+        # Invalid input never ran: no Concept (not even one called "42") was
+        # introduced, so the next turn still has no context message to send.
+        model.script(ScriptedReply("Next."))
+        next_turn = parse_sse(await send(client, conversation, "And now?"))
+        assert "context_message" not in [n for n, _ in next_turn]
+        assert all(m["role"] != "system" for m in await stored(client, conversation))
 
 
 # ---------------------------------------------------------------------------

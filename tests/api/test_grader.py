@@ -226,6 +226,8 @@ async def test_stop_during_grading_cancels_the_run_and_keeps_the_quiz_pending(
     after = response.json()
     assert after["pending_quiz"]["tool_use_id"] == tool_use_id
     assert [r["status"] for r in after["agent_runs"]] == ["cancelled"]
+    # The Quiz is asked again, so the reply that asked it did not stop.
+    assert [r["notice"] for r in after["replies"]] == [None]
     # The Grader's brief holds the reference answer, which could be submitted.
     assert REFERENCE not in response.text
 

@@ -23,25 +23,18 @@ from app.services.agent.calls import AgentRunStore
 from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
+    RunStatus,
     SubagentEndEvent,
     SubagentEvent,
     SubagentStartEvent,
     ToolCallEvent,
 )
-from app.services.agent.loop import AgentLoop
+from app.services.agent.loop import NOTICES, AgentLoop
 from app.services.agent.spec import AgentSpec
 from app.services.agent.usage import RequestMetadata
+from app.utils.shield import finish_shielded
 
 __all__ = ["AgentRunStore", "SubagentRunner", "merge"]
-
-_CLEANUP: set[asyncio.Future[None]] = set()
-"""Writes that record a cancelled run; held so they finish after Stop."""
-
-_NOTICE_STATUS = {
-    "refusal": "refused",
-    "tool_round_cap": "capped",
-    "max_tokens": "failed",
-}
 
 
 class _RunSink:
@@ -89,7 +82,7 @@ class SubagentRunner:
         history: list[dict[str, Any]] = [
             {"role": "user", "content": [{"type": "text", "text": brief}]}
         ]
-        status = "completed"
+        status: RunStatus = "completed"
         result: Any = None
         try:
             await store.add_message(run_id, "user", history[0]["content"], None)
@@ -100,19 +93,15 @@ class SubagentRunner:
                 if isinstance(event, ErrorEvent):
                     status = "failed"
                 elif isinstance(event, NoticeEvent):
-                    status = _NOTICE_STATUS.get(event.kind, "failed")
+                    notice = NOTICES.get(event.kind)
+                    status = notice.run_status if notice else "failed"
                 elif isinstance(event, ToolCallEvent) and _is_final(spec, event):
                     result = event.input
                 yield replace(event, run_id=run_id)
         except asyncio.CancelledError, GeneratorExit:
-            # Stop, a disconnect, or the caller closing the stream early: the
-            # server keeps cancelling, so the write that records it must be
-            # shielded or it never lands.
-            finish = asyncio.ensure_future(store.finish(run_id, "cancelled"))
-            _CLEANUP.add(finish)
-            finish.add_done_callback(_CLEANUP.discard)
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.shield(finish)
+            # Stop, a disconnect, or the caller closing the stream early:
+            # record it with a write that still lands.
+            await finish_shielded(store.finish(run_id, "cancelled"))
             raise
         except Exception:
             # Any other failure (a store write, a bug in a tool or the loop)
@@ -130,10 +119,8 @@ class SubagentRunner:
 
 
 def _is_final(spec: AgentSpec, event: ToolCallEvent) -> bool:
-    if event.tool != spec.final_tool:
-        return False
     block = {"id": event.id, "name": event.tool, "input": event.input}
-    return spec.tools.validate(block) is None
+    return spec.first_valid_call([block], spec.final_tool) is not None
 
 
 async def merge[T](streams: Sequence[AsyncIterator[T]]) -> AsyncIterator[T]:

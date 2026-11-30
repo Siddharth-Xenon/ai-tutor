@@ -14,6 +14,7 @@ Each turn is one trace (ADR-0008) in the Conversation's session: the Tutor's
 run, any Grader runs and the Researcher runs its tools start all nest in it.
 """
 
+import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import replace
@@ -37,7 +38,9 @@ from app.repositories.conversations import ConversationRepository
 from app.repositories.quizzes import PendingQuizRepository
 from app.repositories.sources import SourceRepository
 from app.services.agent.events import (
+    NoticeEvent,
     PausedEvent,
+    RunStatus,
     SubagentEndEvent,
     SubagentEvent,
     ToolCallEvent,
@@ -60,15 +63,17 @@ from app.services.learning.quiz import (
 )
 from app.services.tutor.context import (
     CONTEXT_ROLE,
+    ContextMessageEvent,
     context_snapshot,
     to_api_history,
 )
-from app.services.tutor.conversations import title_from_message
+from app.services.tutor.conversations import api_messages, title_from_message
 from app.services.tutor.quiz import ASK_QUIZ, QuizPendingEvent, redact
 from app.services.tutor.specs import tutor_spec
 from app.services.tutor.visuals import ReplyVisual, current_reply_visual, visualized
+from app.utils.shield import finish_shielded
 
-type TutorEvent = SubagentEvent | QuizPendingEvent
+type TutorEvent = SubagentEvent | QuizPendingEvent | ContextMessageEvent
 
 
 class TutorTurn:
@@ -93,12 +98,12 @@ class TutorTurn:
         Raises ``ConversationNotFoundError`` or ``QuizPendingError`` before
         anything streams, so the caller can answer with a plain 404 or 409.
         """
-        history = await self._prepare(conversation_id, text)
+        history, context = await self._prepare(conversation_id, text)
         return self._traced(
             "tutor-turn",
             conversation_id,
             text,
-            lambda span: self._run(conversation_id, history, span),
+            lambda span: self._run(conversation_id, history, span, context),
         )
 
     async def retry(self, conversation_id: str) -> AsyncIterator[TutorEvent]:
@@ -109,7 +114,7 @@ class TutorTurn:
         ``ConversationNotFoundError``, ``QuizPendingError`` or
         ``NothingToRetryError`` before anything streams.
         """
-        history = await self._prepare(conversation_id, None)
+        history, _ = await self._prepare(conversation_id, None)
         return self._traced(
             "retry-turn",
             conversation_id,
@@ -184,6 +189,9 @@ class TutorTurn:
                     yield event
         except BaseException as exc:
             observer.interrupted(exc)
+            if isinstance(exc, asyncio.CancelledError | GeneratorExit):
+                # Stop or a disconnect: the reload shows the notice too.
+                await finish_shielded(self._record_notice(conversation_id, "stopped"))
             raise
         finally:
             root.end(
@@ -236,9 +244,14 @@ class TutorTurn:
             yield event
 
     async def _run(
-        self, conversation_id: str, history: list[ApiMessage], span: Span
+        self,
+        conversation_id: str,
+        history: list[ApiMessage],
+        span: Span,
+        context: str | None = None,
     ) -> AsyncGenerator[TutorEvent]:
-        """The loop's events, with the answer key removed from the Quiz.
+        """The loop's events, with the answer key removed from the Quiz, after
+        the context message this turn stored, if any.
 
         Each run continues a reply or starts one, so it gets the reply's
         one-Visual gate, already claimed when the reply so far (before a Quiz
@@ -246,6 +259,8 @@ class TutorTurn:
         consuming task's context, it reaches every tool call the loop gathers.
         """
         current_reply_visual.set(ReplyVisual(claimed=visualized(history)))
+        if context is not None:
+            yield ContextMessageEvent(context)
         events = self._loop.run(
             self._spec,
             history,
@@ -259,24 +274,36 @@ class TutorTurn:
             elif isinstance(event, PausedEvent):
                 yield QuizPendingEvent(event.tool_use_id, redact(event.input))
             else:
+                if (
+                    isinstance(event, NoticeEvent)
+                    and event.run_id is None
+                    and event.kind == "tool_round_cap"
+                ):
+                    # No stored message says so (max_tokens and refusal are
+                    # the response's stop reason): record it for the reload.
+                    await self._record_notice(conversation_id, event.kind)
                 yield event
+
+    async def _record_notice(self, conversation_id: str, kind: str) -> None:
+        """Record why the reply ended. Not while a Quiz waits: a Stop during
+        grading leaves the Quiz to answer again, and the reply that asked it
+        did not end that way."""
+        async with self._database.unit_of_work() as session:
+            if await PendingQuizRepository(session).get(conversation_id) is None:
+                await ConversationRepository(session).add_notice(conversation_id, kind)
 
     @staticmethod
     async def _history(
         repository: ConversationRepository, conversation_id: str
     ) -> list[ApiMessage]:
-        return to_api_history(
-            [
-                {"role": m.role, "content": m.content}
-                for m in await repository.messages(conversation_id)
-            ]
-        )
+        return to_api_history(api_messages(await repository.messages(conversation_id)))
 
     async def _prepare(
         self, conversation_id: str, text: str | None
-    ) -> list[ApiMessage]:
+    ) -> tuple[list[ApiMessage], str | None]:
         """In one Unit of Work: tail-repair the history, store the User's
-        message if there is one, and return the history to run from."""
+        message if there is one, and return the history to run from with the
+        context message stored for it (``None`` when none was)."""
         async with self._database.unit_of_work() as session:
             repository = ConversationRepository(session)
             conversation = await repository.get(conversation_id)
@@ -285,7 +312,7 @@ class TutorTurn:
             if await PendingQuizRepository(session).get(conversation_id) is not None:
                 raise QuizPendingError()
             messages = await repository.messages(conversation_id)
-            stored = [{"role": m.role, "content": m.content} for m in messages]
+            stored = api_messages(messages)
             # Context messages are user-side and hold no tool results, so
             # tail repair ignores them.
             repair = tail_repair(stored)
@@ -293,6 +320,7 @@ class TutorTurn:
                 raise NothingToRetryError()
             if repair:
                 await repository.add_message(conversation_id, "user", repair)
+            context: str | None = None
             if text is not None:
                 if not stored:
                     conversation.title = title_from_message(text)
@@ -301,18 +329,21 @@ class TutorTurn:
                 )
                 # Only a new User message gets a context message; a retry
                 # re-runs the stored history and must not add one.
-                await self._add_context_if_changed(session, repository, conversation_id)
-            return await self._history(repository, conversation_id)
+                context = await self._add_context_if_changed(
+                    session, repository, conversation_id
+                )
+            return await self._history(repository, conversation_id), context
 
     async def _add_context_if_changed(
         self,
         session: AsyncSession,
         repository: ConversationRepository,
         conversation_id: str,
-    ) -> None:
+    ) -> str | None:
         """Store a context message when the User's state differs from the last
-        one sent here. Old ones stay untouched: editing history would break the
-        prompt cache and the thinking blocks that follow them."""
+        one sent here, and return its text. Old ones stay untouched: editing
+        history would break the prompt cache and the thinking blocks that
+        follow them."""
         concepts = await ConceptRepository(session).most_recently_touched(
             self._context_max_concepts
         )
@@ -321,13 +352,14 @@ class TutorTurn:
             ((c.display_name, c.mastery) for c in concepts), sources
         )
         if snapshot is None:
-            return
+            return None
         last = await repository.last_message_with_role(conversation_id, CONTEXT_ROLE)
         if last is not None and last.content[0].get("text") == snapshot:
-            return
+            return None
         await repository.add_message(
             conversation_id, CONTEXT_ROLE, [{"type": "text", "text": snapshot}]
         )
+        return snapshot
 
 
 def _unfinished(messages: Sequence[Message]) -> bool:
@@ -412,6 +444,6 @@ class _AgentRunStore:
                 metadata.cost_usd if metadata else None,
             )
 
-    async def finish(self, run_id: str, status: str) -> None:
+    async def finish(self, run_id: str, status: RunStatus) -> None:
         async with self._database.unit_of_work() as session:
             await AgentRunRepository(session).finish(run_id, status)

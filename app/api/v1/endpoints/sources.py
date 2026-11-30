@@ -35,4 +35,5 @@ async def upload_source(
 
 @router.get("", response_model=list[SourceOut], status_code=status.HTTP_200_OK)
 async def list_sources(ingestion: IngestionDep) -> list[SourceOut]:
+    """Every uploaded Source with its ingestion status, for the Library."""
     return [SourceOut.model_validate(s) for s in await ingestion.list_all()]

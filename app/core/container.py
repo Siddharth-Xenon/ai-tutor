@@ -161,10 +161,13 @@ def build_container(
     library = LibraryIndex(
         vectorizer,
         store,
+        embedding_model=settings.embedding_model,
         batch_size=settings.upsert_batch_size,
         visibility_timeout_s=settings.visibility_timeout_s,
     )
-    search: Tool = SearchSources(LibrarySearch(database, vectorizer, store))
+    search: Tool = SearchSources(
+        LibrarySearch(database, vectorizer, store, top_n=settings.retrieval_top_n)
+    )
     if demo is not None:
         # Playback: the stored result for the same query, nothing searched.
         search = RecordedTool(search, demo.recording)
@@ -184,13 +187,16 @@ def build_container(
             *extra_tools,
         ]
     )
+    ingestion = IngestionService(database, pdf, library, settings.upload_dir)
     return Container(
         settings=settings,
         database=database,
         model_client=model,
         extractor=pdf,
-        ingestion=IngestionService(database, pdf, library, settings.upload_dir),
-        reindex=ReindexService(database, store, library),
+        ingestion=ingestion,
+        reindex=ReindexService(
+            database, store, library, rechunk=ingestion.rechunk_outdated
+        ),
         conversations=ConversationService(database),
         tutor_turn=TutorTurn(database, model, settings, tutor_tools, tracer),
         tracer=tracer,

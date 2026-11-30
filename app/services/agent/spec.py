@@ -1,8 +1,10 @@
 """AgentSpec: everything that defines one agent (Specification object)."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
+from app.core.ports import ContentBlock
 from app.services.agent.tool import ToolRegistry
 
 
@@ -25,3 +27,20 @@ class AgentSpec:
     final_tool: str | None = None
     """A client tool whose valid call ends the run: its input is the run's
     result (the Grader's ``submit_grade``). It is never run."""
+
+    def first_valid_call(
+        self, calls: Iterable[ContentBlock], tool: str | None
+    ) -> ContentBlock | None:
+        """The first call to ``tool`` whose input is valid, if any; always
+        ``None`` when ``tool`` is (the spec has no such tool). An invalid call
+        runs through the registry and gets its ``is_error`` result."""
+        if tool is None:
+            return None
+        return next(
+            (
+                call
+                for call in calls
+                if call["name"] == tool and self.tools.validate(call) is None
+            ),
+            None,
+        )

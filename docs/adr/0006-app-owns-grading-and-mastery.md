@@ -15,7 +15,7 @@ The earlier design had the Tutor call a `grade_answer` tool and then report the 
 - `grade_answer` and `record_learning_event` are removed. The Tutor gets `mark_explained` and nothing else that touches Mastery. The Grader is no longer a tool of the Tutor (the part of ADR-0005 this amends); the Researcher still is.
 - No Subagent holds a tool that changes stored state. A Grader run is stored as an agent run linked to the `ask_quiz` call's `tool_use_id`.
 - `ask_quiz` must carry the answer key and reference answer, so they have to be kept out of every event and API response until the Quiz is answered or skipped.
-- The Grader's evidence quotes are checked by code against the chunks it retrieved; any quote that can't be found is dropped.
+- The Grader's evidence quotes are checked by code against the chunks it retrieved; any quote that can't be found is dropped. Not built yet: the Grader has no Source search, so until it does, `verdict_of` (`services/learning/grader.py`) drops every quote.
 - Answers given outside a Quiz are never graded and never move Mastery. The Tutor can still discuss them.
 - The Grader's verdict is trusted to change state, so its accuracy has to be measured against human labels (Experiment 1 in the v1 spec) rather than assumed.
 - A Grader failure leaves the answer ungraded and Mastery unchanged; there is no fallback to the Tutor's opinion.

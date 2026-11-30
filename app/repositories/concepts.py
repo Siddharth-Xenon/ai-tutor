@@ -25,7 +25,12 @@ class ConceptRepository:
         )
         return result.scalars().all()
 
-    async def add(self, key: str, display_name: str) -> Concept:
+    async def get_or_add(self, key: str, display_name: str) -> Concept:
+        """The Concept at ``key``, added as ``unseen`` under ``display_name``
+        when there is none (the first spelling seen stays its name)."""
+        found = await self.get(key)
+        if found is not None:
+            return found
         concept = Concept(key=key, display_name=display_name, mastery="unseen")
         concept.streak = 0
         self._session.add(concept)

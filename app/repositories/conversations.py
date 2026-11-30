@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.conversation import Conversation, Message
+from app.models.conversation import Conversation, Message, ReplyNotice
 
 
 class ConversationRepository:
@@ -50,6 +50,33 @@ class ConversationRepository:
             .limit(1)
         )
         return result.scalars().first()
+
+    async def add_notice(self, conversation_id: str, kind: str) -> None:
+        """Record why the reply ended, after the last stored message (none
+        is recorded before the first message)."""
+        result = await self._session.execute(
+            select(Message.id)
+            .where(Message.conversation_id == conversation_id)
+            .order_by(Message.id.desc())
+            .limit(1)
+        )
+        after = result.scalar_one_or_none()
+        if after is None:
+            return
+        self._session.add(
+            ReplyNotice(
+                conversation_id=conversation_id, after_message_id=after, kind=kind
+            )
+        )
+        await self._session.flush()
+
+    async def notices(self, conversation_id: str) -> Sequence[ReplyNotice]:
+        result = await self._session.execute(
+            select(ReplyNotice)
+            .where(ReplyNotice.conversation_id == conversation_id)
+            .order_by(ReplyNotice.id)
+        )
+        return result.scalars().all()
 
     async def has_messages(self, conversation_id: str) -> bool:
         result = await self._session.execute(

@@ -6,8 +6,10 @@ from fastapi import Depends, Request
 
 from app.core.config import Settings
 from app.core.container import Container
+from app.core.exceptions import DemoModeOffError
 from app.services.rag.ingestion import IngestionService
 from app.services.tutor.conversations import ConversationService
+from app.services.tutor.demo import DemoService
 from app.services.tutor.turn import TutorTurn
 
 
@@ -30,6 +32,13 @@ def get_ingestion(container: ContainerDep) -> IngestionService:
     return container.ingestion
 
 
+def get_demo(container: ContainerDep) -> DemoService:
+    """The demo service; ``DemoModeOffError`` (404) when demo mode is off."""
+    if container.demo is None:
+        raise DemoModeOffError()
+    return container.demo
+
+
 def get_settings_from_container(container: ContainerDep) -> Settings:
     return container.settings
 
@@ -37,4 +46,5 @@ def get_settings_from_container(container: ContainerDep) -> Settings:
 ConversationsDep = Annotated[ConversationService, Depends(get_conversations)]
 TutorTurnDep = Annotated[TutorTurn, Depends(get_tutor_turn)]
 IngestionDep = Annotated[IngestionService, Depends(get_ingestion)]
+DemoDep = Annotated[DemoService, Depends(get_demo)]
 SettingsDep = Annotated[Settings, Depends(get_settings_from_container)]

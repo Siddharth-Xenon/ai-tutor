@@ -1,7 +1,8 @@
 """The six ports: the only way the application core talks to the outside world.
 
 Each port has one production adapter in ``app/clients/`` and one fake in
-``tests/fakes/``. Only ``core/container.py`` chooses which one is used.
+``tests/fakes/``, except ``Reranker``, which has neither yet. Only
+``core/container.py`` chooses which one is used.
 """
 
 from collections.abc import AsyncIterator, Sequence
@@ -219,6 +220,35 @@ class Span(Protocol):
         a model request's facts; ``metadata`` adds to what it started with.
         Call exactly once."""
         ...
+
+
+class NoopSpan:
+    """A span that records nothing: tracing off, or an adapter that failed to
+    start one (tracing never fails a turn)."""
+
+    def child(
+        self,
+        name: str,
+        kind: SpanKind,
+        *,
+        input: Any = None,
+        metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+    ) -> Span:
+        return self
+
+    def end(
+        self,
+        *,
+        output: Any = None,
+        error: str | None = None,
+        generation: GenerationFacts | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        return None
+
+
+NOOP_SPAN: Span = NoopSpan()
 
 
 class Tracer(Protocol):

@@ -5,6 +5,8 @@ from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.quiz import QuizOut
+
 
 class SendMessage(BaseModel):
     text: str = Field(min_length=1, max_length=50_000)
@@ -50,7 +52,7 @@ class PendingQuizOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     tool_use_id: str
-    quiz: dict[str, Any]
+    quiz: QuizOut
 
 
 class UsageTotalsOut(BaseModel):
@@ -100,11 +102,32 @@ class VisualOut(BaseModel):
     document: str
 
 
+class ReplyOut(BaseModel):
+    """One reply in the Trace: what opened it, its messages, the results held
+    while a Quiz was open, its nested runs, totals (the Tutor's own, and with
+    the nested runs) and why it ended early."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    opened_by: int | None
+    quiz_tool_use_id: str | None
+    steps: list[int]
+    held: list[dict[str, Any]]
+    runs: list[str]
+    tutor: UsageTotalsOut
+    totals: UsageTotalsOut
+    notice: str | None = Field(
+        description="Why the reply ended early: stopped or tool_round_cap. "
+        "max_tokens and refusal are on the stored response's stop_reason."
+    )
+
+
 class ConversationDetailOut(ConversationOut):
     messages: list[MessageOut]
     pending_quiz: PendingQuizOut | None
     agent_runs: list[AgentRunOut]
     visuals: list[VisualOut]
+    replies: list[ReplyOut]
 
 
 class QuizAnswerIn(BaseModel):

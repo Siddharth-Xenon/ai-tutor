@@ -3,8 +3,14 @@
 Run 2026-11-30 against the configured provider: DeepSeek's Anthropic-compatible
 endpoint (`https://api.deepseek.com/anthropic`, model `deepseek-v4-pro`), via the
 Anthropic SDK with `thinking={"type": "adaptive", "display": "summarized"}`.
-Probe script: `scripts/spikes/api_spike_05.py` (reads the key from `.env`, never prints it).
+Probe script: `scripts/spikes/api_spike_05.py`, run as
+`.venv/Scripts/python -m scripts.spikes.api_spike_05 [model]`. It takes the key and
+provider from `Settings` (the key from `.env`, never printed) and the model from
+`grader_model` unless one is given. It holds every probe below, Q2c included.
 None of this was checked against Anthropic's own API: there is no Anthropic key.
+In particular, ticket 05 asked for Q2 to be checked on `claude-opus-5-5`, and it
+was not: Q2 and Q2c ran on `deepseek-v4-pro` only. Re-run the script with
+`model_base_url` pointed at Anthropic and a Claude model before relying on them there.
 
 ## Q1. Consecutive user-role messages
 

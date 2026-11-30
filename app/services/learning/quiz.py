@@ -100,7 +100,7 @@ async def record_answer(
     key = concept_key(name)
     if not key:
         raise ValueError("A Concept name must not be blank")
-    concept = await repository.get(key) or await repository.add(key, display_name(name))
+    concept = await repository.get_or_add(key, display_name(name))
     await repository.add_event(
         key, kind="answer", origin=origin, correct=correct, tool_use_id=tool_use_id
     )

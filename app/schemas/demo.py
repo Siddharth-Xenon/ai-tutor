@@ -1,5 +1,7 @@
 """Egress shapes for demo mode."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -13,7 +15,7 @@ class PlaybackStepOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    kind: str
+    kind: Literal["message", "quiz"]
     text: str | None
     answers: list[int | str] | None
 

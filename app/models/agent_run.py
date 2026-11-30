@@ -1,16 +1,13 @@
 """AgentRun: one Subagent's stored transcript, linked to its parent call."""
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
+from app.utils.clock import utc_now
 
 
 class AgentRun(Base):
@@ -32,7 +29,9 @@ class AgentRun(Base):
     messages: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     usage: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)
     cost_usd: Mapped[float | None] = mapped_column(Float, default=None)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now
+    )
     finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None
     )

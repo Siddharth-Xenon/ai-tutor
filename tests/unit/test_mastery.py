@@ -2,6 +2,7 @@
 
 import pytest
 
+from app.models.concept import Mastery
 from app.services.learning.mastery import MasteryEvent, MasteryState, apply_event
 
 
@@ -25,6 +26,6 @@ from app.services.learning.mastery import MasteryEvent, MasteryState, apply_even
     ],
 )
 def test_mastery_moves_only_as_the_table_says(
-    mastery: str, streak: int, event: MasteryEvent, expected: tuple[str, int]
+    mastery: Mastery, streak: int, event: MasteryEvent, expected: tuple[Mastery, int]
 ) -> None:
     assert apply_event(MasteryState(mastery, streak), event) == MasteryState(*expected)

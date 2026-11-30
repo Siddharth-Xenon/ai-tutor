@@ -1,13 +1,15 @@
 """SQL for agent runs."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent_run import AgentRun
+from app.utils.clock import utc_now
+from app.utils.counts import add_counts
 
 
 class AgentRunRepository:
@@ -49,14 +51,14 @@ class AgentRunRepository:
         # JSON columns are replaced, not mutated, so the change is tracked.
         row.messages = [*row.messages, message]
         if usage is not None:
-            row.usage = _add(row.usage, usage)
+            row.usage = add_counts(row.usage, usage)
         if cost_usd is not None:
             row.cost_usd = (row.cost_usd or 0.0) + cost_usd
         await self._session.flush()
 
     async def finish(self, run_id: str, status: str) -> None:
         row = await self._get(run_id)
-        now = datetime.now(UTC)
+        now = utc_now()
         started = row.started_at
         if started.tzinfo is None:  # SQLite returns naive datetimes
             started = started.replace(tzinfo=UTC)
@@ -78,8 +80,3 @@ class AgentRunRepository:
         if row is None:
             raise LookupError(f"No agent run {run_id}")
         return row
-
-
-def _add(total: dict[str, int], more: dict[str, int]) -> dict[str, int]:
-    keys = total.keys() | more.keys()
-    return {k: total.get(k, 0) + more.get(k, 0) for k in sorted(keys)}

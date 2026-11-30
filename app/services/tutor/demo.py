@@ -11,18 +11,21 @@ answer is still graded by the real answer-key code.
 import json
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from app.core.database import Database
 from app.core.exceptions import ConversationNotFoundError
+from app.models.conversation import Message
 from app.repositories.agent_runs import AgentRunRepository
 from app.repositories.conversations import ConversationRepository
 from app.services.agent.recording import Recording, Transcript
-from app.services.agent.usage import RequestMetadata, to_json
+from app.services.agent.usage import to_json
 from app.services.tutor.context import CONTEXT_ROLE
+from app.services.tutor.conversations import api_messages, request_metadata
 from app.services.tutor.quiz import ASK_QUIZ
 
 type QuizAnswerStep = int | str
+type PlaybackKind = Literal["message", "quiz"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +33,7 @@ class PlaybackStep:
     """``message``: send ``text``. ``quiz``: answer with ``answers``
     (``None`` = skipped)."""
 
-    kind: str
+    kind: PlaybackKind
     text: str | None = None
     answers: list[QuizAnswerStep] | None = None
 
@@ -56,8 +59,7 @@ class DemoService:
                 for row in await conversations.list_newest_first():
                     transcripts.append(
                         [
-                            {"role": m.role, "content": m.content}
-                            | ({"request": to_json(_metadata(m))} if m.model else {})
+                            _recorded(m)
                             for m in await conversations.messages(row.id)
                             if m.role != CONTEXT_ROLE
                         ]
@@ -76,12 +78,7 @@ class DemoService:
             recorded = await repository.get(conversation_id)
             if recorded is None:
                 raise ConversationNotFoundError(conversation_id)
-            steps = script(
-                [
-                    {"role": m.role, "content": m.content}
-                    for m in await repository.messages(conversation_id)
-                ]
-            )
+            steps = script(api_messages(await repository.messages(conversation_id)))
             row = await repository.add(str(uuid.uuid7()), recorded.title)
             return Playback(row.id, steps)
 
@@ -99,11 +96,8 @@ def script(messages: list[dict[str, Any]]) -> list[PlaybackStep]:
                 quiz = quizzes[block["tool_use_id"]]
                 result = json.loads(block["content"][0]["text"])
                 steps.append(PlaybackStep("quiz", answers=_answers(quiz, result)))
-            elif (
-                kind == "text"
-                and message["role"] == "user"
-                and not str(block.get("text", "")).startswith("<context>")
-            ):
+            elif kind == "text" and message["role"] == "user":
+                # Context messages have CONTEXT_ROLE: user-role text is the User's.
                 steps.append(PlaybackStep("message", text=block["text"]))
     return steps
 
@@ -125,12 +119,8 @@ def _answers(
     return answers
 
 
-def _metadata(message: Any) -> RequestMetadata:
-    return RequestMetadata(
-        model=message.model,
-        usage=message.usage or {},
-        stop_reason=message.stop_reason,
-        time_to_first_token_ms=message.time_to_first_token_ms or 0,
-        total_ms=message.total_ms or 0,
-        cost_usd=message.cost_usd,
-    )
+def _recorded(row: Message) -> dict[str, Any]:
+    """A stored message as the replay reads it, with its request's facts."""
+    request = request_metadata(row)
+    message: dict[str, Any] = {"role": row.role, "content": row.content}
+    return message | ({"request": to_json(request)} if request else {})

@@ -246,3 +246,55 @@ async def test_new_message_after_a_failed_turn_sends_both_user_messages(
     await send(client, conversation_id, "Second")
 
     assert [m["role"] for m in model.requests[-1].messages] == ["user", "user"]
+
+
+async def replies(client: httpx.AsyncClient, conversation_id: str) -> list[Any]:
+    body = (await client.get(f"/api/v1/conversations/{conversation_id}")).json()
+    return body["replies"]
+
+
+async def test_a_stopped_reply_keeps_its_notice_after_the_next_message(
+    client: httpx.AsyncClient, model: ScriptedModelClient, hang: _Hang
+) -> None:
+    model.script(ScriptedReply("Working.", tool_calls=[ToolCall("hang", {}, "t1")]))
+    conversation_id = await new_conversation(client)
+    await drop_request(client, conversation_id, hang.started)
+
+    (stopped,) = await replies(client, conversation_id)
+    model.script(ScriptedReply("Sorry, that was interrupted."))
+    await send(client, conversation_id, "Still there?")
+
+    assert stopped["notice"] == "stopped"
+    # The repair message lands in the stopped reply; the notice stays.
+    before, after = await replies(client, conversation_id)
+    assert before["notice"] == "stopped"
+    assert after["notice"] is None
+
+
+async def test_stop_while_streaming_shows_the_notice_on_reload(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    started = asyncio.Event()
+    model.script(ScriptedReply("Half a reply", hold=started))
+    conversation_id = await new_conversation(client)
+
+    await drop_request(client, conversation_id, started)
+
+    (reply,) = await replies(client, conversation_id)
+    assert reply["steps"] == []
+    assert reply["notice"] == "stopped"
+
+
+async def test_a_retry_that_finishes_clears_the_stopped_notice(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    started = asyncio.Event()
+    model.script(ScriptedReply("Half a reply", hold=started))
+    conversation_id = await new_conversation(client)
+    await drop_request(client, conversation_id, started)
+
+    model.script(ScriptedReply("Whole reply."))
+    await client.post(f"/api/v1/conversations/{conversation_id}/retry")
+
+    (reply,) = await replies(client, conversation_id)
+    assert reply["notice"] is None

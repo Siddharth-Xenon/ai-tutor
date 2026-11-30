@@ -27,9 +27,9 @@ from pathlib import Path
 from app.core.database import Database
 from app.core.exceptions import AppError, NotAPdfError, SourceNotFoundError
 from app.core.ports import Extractor
-from app.models.source import Chunk, Source
+from app.models.source import Chunk, Source, SourceStatus
 from app.repositories.sources import SourceRepository
-from app.services.rag.chunker import chunk_pages
+from app.services.rag.chunker import CHUNKER_VERSION, ChunkDraft, chunk_pages
 from app.services.rag.indexing import LibraryIndex
 
 logger = logging.getLogger(__name__)
@@ -43,7 +43,7 @@ UNEXPECTED = "Ingestion failed unexpectedly."
 class SourceInfo:
     id: str
     filename: str
-    status: str
+    status: SourceStatus
     error: str | None
     page_count: int | None
     skipped_pages: list[int]
@@ -70,6 +70,22 @@ class Upload:
 
     source: SourceInfo
     needs_ingestion: bool
+
+
+def _rows(source_id: str, drafts: list[ChunkDraft]) -> list[Chunk]:
+    return [
+        Chunk(
+            source_id=source_id,
+            ordinal=i,
+            page=d.page,
+            heading_path=d.heading_path,
+            text=d.text,
+            token_count=d.token_count,
+            content_hash=d.content_hash,
+            chunker_version=d.chunker_version,
+        )
+        for i, d in enumerate(drafts)
+    ]
 
 
 class IngestionService:
@@ -150,19 +166,7 @@ class IngestionService:
             if row is None:
                 raise SourceNotFoundError(source_id)
             previous = [str(i) for i in await repository.chunk_ids(source_id)]
-            chunks = [
-                Chunk(
-                    source_id=source_id,
-                    ordinal=i,
-                    page=d.page,
-                    heading_path=d.heading_path,
-                    text=d.text,
-                    token_count=d.token_count,
-                    content_hash=d.content_hash,
-                    chunker_version=d.chunker_version,
-                )
-                for i, d in enumerate(drafts)
-            ]
+            chunks = _rows(source_id, drafts)
             await repository.replace_chunks(source_id, chunks)
             row.page_count, row.skipped_pages = len(pages), skipped
 
@@ -177,6 +181,28 @@ class IngestionService:
             if row is None:
                 raise SourceNotFoundError(source_id)
             row.status, row.error = "ready", None
+
+    async def rechunk_outdated(self) -> int:
+        """Re-chunk, from its stored PDF, every ``ready`` Source whose Chunks
+        an older chunker cut. Returns how many Sources were re-chunked.
+
+        Only SQLite changes: the Source stays ``ready`` and ``reindex`` then
+        embeds the new Chunks and deletes the vectors of the old ones.
+        Extraction failures (a missing PDF) raise, so ``reindex`` stops loudly.
+        """
+        async with self._database.unit_of_work() as session:
+            outdated = await SourceRepository(
+                session
+            ).ready_sources_chunked_by_other_than(CHUNKER_VERSION)
+            targets = [(row.id, row.sha256) for row in outdated]
+        for source_id, sha256 in targets:
+            pages = await self._extractor.extract(str(self._path(sha256)))
+            drafts = await asyncio.to_thread(chunk_pages, pages)
+            async with self._database.unit_of_work() as session:
+                await SourceRepository(session).replace_chunks(
+                    source_id, _rows(source_id, drafts)
+                )
+        return len(targets)
 
     async def _fail(
         self, source_id: str, reason: str, *, page_count: int | None = None

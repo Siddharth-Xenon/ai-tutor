@@ -8,8 +8,11 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
+from app.core.config import Settings
+from app.core.container import Container
+from app.main import create_app, prepare
 from app.services.agent.tool import Tool
-from tests.api.conftest import parse_sse, send
+from tests.api.conftest import fake_container, parse_sse, send
 from tests.fakes.model import ScriptedModelClient, ScriptedReply, ToolCall
 
 
@@ -83,15 +86,28 @@ async def test_stop_mid_tool_cancels_the_run_at_once(
     assert roles == ["user", "assistant"]
 
 
-async def test_crash_mid_turn_is_repaired_and_the_next_message_works(
-    client: httpx.AsyncClient, model: ScriptedModelClient, hang: _Hang
+async def test_crash_mid_turn_is_repaired_after_a_restart_and_the_next_message_works(
+    client: httpx.AsyncClient,
+    container: Container,
+    settings: Settings,
+    model: ScriptedModelClient,
+    hang: _Hang,
+    extra_tools: Sequence[Tool],
 ) -> None:
     model.script(ScriptedReply("Working.", tool_calls=[ToolCall("hang", {}, "t1")]))
     conversation_id = await new_conversation(client)
     await drop_request(client, conversation_id, hang.started)
 
-    model.script(ScriptedReply("Sorry, that was interrupted."))
-    events = parse_sse(await send(client, conversation_id, "Still there?"))
+    # The process dies; a new one starts from the same database file.
+    await container.database.dispose()
+    restarted = fake_container(settings, model=model, extra_tools=extra_tools)
+    await prepare(restarted)
+    transport = httpx.ASGITransport(app=create_app(restarted))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as new:
+        model.script(ScriptedReply("Sorry, that was interrupted."))
+        events = parse_sse(await send(new, conversation_id, "Still there?"))
+        roles = [m["role"] for m in await stored(new, conversation_id)]
+    await restarted.database.dispose()
 
     assert events[-1][0] == "turn_end"
     assert hang.runs == 1  # never re-run automatically
@@ -104,7 +120,6 @@ async def test_crash_mid_turn_is_repaired_and_the_next_message_works(
     assert repair[0]["is_error"] is True
     assert "interrupted" in repair[0]["content"]
     assert sent[3]["content"] == [{"type": "text", "text": "Still there?"}]
-    roles = [m["role"] for m in await stored(client, conversation_id)]
     assert roles == ["user", "assistant", "user", "user", "assistant"]
 
 
@@ -161,6 +176,55 @@ async def test_retry_reruns_from_stored_history_and_adds_no_message(
     messages = await stored(client, conversation_id)
     assert [m["role"] for m in messages] == ["user", "assistant"]
     assert messages[1]["content"][-1] == {"type": "text", "text": "Back again."}
+
+
+async def test_retry_after_a_completed_turn_is_refused(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    model.script(ScriptedReply("Hello."))
+    conversation_id = await new_conversation(client)
+    await send(client, conversation_id, "Hi")
+
+    response = await client.post(f"/api/v1/conversations/{conversation_id}/retry")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "nothing_to_retry"
+    assert len(model.requests) == 1
+    roles = [m["role"] for m in await stored(client, conversation_id)]
+    assert roles == ["user", "assistant"]
+
+
+async def test_retry_on_a_conversation_with_no_messages_is_refused(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    conversation_id = await new_conversation(client)
+
+    response = await client.post(f"/api/v1/conversations/{conversation_id}/retry")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "nothing_to_retry"
+    assert model.requests == []
+
+
+async def test_retry_continues_a_turn_dropped_after_a_pause(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    # A server tool paused the turn; the request dropped before it continued.
+    started = asyncio.Event()
+    model.script(
+        ScriptedReply("Searching.", stop_reason="pause_turn"),
+        ScriptedReply("Half", hold=started),
+    )
+    conversation_id = await new_conversation(client)
+    await drop_request(client, conversation_id, started)
+    model.script(ScriptedReply("Found it."))
+
+    response = await client.post(f"/api/v1/conversations/{conversation_id}/retry")
+
+    assert response.status_code == 200
+    assert parse_sse(response.text)[-1][0] == "turn_end"
+    roles = [m["role"] for m in await stored(client, conversation_id)]
+    assert roles == ["user", "assistant", "assistant"]
 
 
 async def test_retry_on_unknown_conversation_is_a_404(

@@ -20,6 +20,7 @@ from app.services.agent.tool import BlockResult, ToolError
 from app.services.tutor.visuals import (
     CHECK_VISUAL,
     SUBMIT_VISUAL,
+    VISUALIZE,
     CheckVisualInput,
     SubmitVisualInput,
     Visual,
@@ -102,7 +103,7 @@ class SubmitVisual:
 
 
 class Visualize:
-    name = "visualize"
+    name = VISUALIZE
     # Traced as the Visualizer's own agent observation, not a tool span.
     trace_kind: ClassVar[SpanKind | None] = None
     description = (

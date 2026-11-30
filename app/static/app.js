@@ -69,23 +69,35 @@ function brokenNotice() {
   return notice;
 }
 
+// A Visual's header (its title and one button), frame and caption: the same
+// in its card and in the "open larger" dialog.
+function fillVisual(container, visual, button, caption) {
+  const header = document.createElement("header");
+  const title = document.createElement("h4");
+  title.textContent = visual.title;
+  header.append(title, button);
+  caption.textContent = visual.caption;
+  container.append(header, visualFrame(visual), caption);
+  return container;
+}
+
+function visualButton(className, label, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.textContent = label;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
 // "Open larger": a modal dialog with a fresh sandboxed frame of the same page.
 function openLarger(visual) {
   const dialog = document.createElement("dialog");
   dialog.className = "visual-dialog";
-  const header = document.createElement("header");
-  const title = document.createElement("h4");
-  title.textContent = visual.title;
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "visual-close";
-  close.textContent = "Close";
-  close.addEventListener("click", () => dialog.close());
-  header.append(title, close);
   const caption = document.createElement("p");
   caption.className = "visual-caption";
-  caption.textContent = visual.caption;
-  dialog.append(header, visualFrame(visual), caption);
+  const close = visualButton("visual-close", "Close", () => dialog.close());
+  fillVisual(dialog, visual, close, caption);
   // A click on the backdrop lands on the dialog itself.
   dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
   dialog.addEventListener("close", () => dialog.remove());
@@ -96,19 +108,8 @@ function openLarger(visual) {
 function visualCard(visual) {
   const card = document.createElement("figure");
   card.className = "visual-card";
-  const header = document.createElement("header");
-  const title = document.createElement("h4");
-  title.textContent = visual.title;
-  const larger = document.createElement("button");
-  larger.type = "button";
-  larger.className = "visual-open";
-  larger.textContent = "Open larger";
-  larger.addEventListener("click", () => openLarger(visual));
-  header.append(title, larger);
-  const caption = document.createElement("figcaption");
-  caption.textContent = visual.caption;
-  card.append(header, visualFrame(visual), caption);
-  return card;
+  const larger = visualButton("visual-open", "Open larger", () => openLarger(visual));
+  return fillVisual(card, visual, larger, document.createElement("figcaption"));
 }
 
 // A Tutor reply: Markdown text segments with Visual cards between them, so
@@ -153,8 +154,8 @@ function traceLine(item) {
       ? item.results.map((r) => `${r.title} <${r.url}>`).join("; ")
       : `Error: ${short(item.results)}`;
     li.textContent = `Web search ${short(item.input?.query ?? item.input)}: ${hits}`;
-  } else if (item.kind === "tool_result" && item.content?.document !== undefined) {
-    li.textContent = `Visual: ${item.content.title}`;  // the page itself is in the card
+  } else if (item.kind === "tool_result" && item.visual) {
+    li.textContent = `Visual: ${item.visual.title}`;  // the page itself is in the card
   } else if (item.kind === "tool_result" && Array.isArray(item.content) && item.content[0]?.source) {
     li.textContent = `Retrieved: ${item.content.map((h) => `${h.source} (${h.title}): ${h.text.slice(0, 160)}`).join(" | ")}`;
   } else if (item.kind === "tool_result") {
@@ -212,7 +213,8 @@ function createRunGroup(agent) {
 }
 
 // Trace items for one stored message's blocks (Tutor and Subagent alike).
-function blockItems(s) {
+// `visuals` maps a visualize call's id to the Visual it made.
+function blockItems(s, visuals = new Map()) {
   const items = [];
   for (const b of s.content) {
     if (b.type === "thinking" && b.thinking) items.push({ kind: "thinking", text: b.thinking });
@@ -222,7 +224,9 @@ function blockItems(s) {
       const results = Array.isArray(content) ? content.map((h) => ({ url: h.url, title: h.title })) : content?.error_code;
       items.push({ kind: "server_tool", input: b.input, results });
     } else if (b.type === "tool_use") items.push({ kind: "tool_call", id: b.id, name: b.name, input: b.input });
-    else if (b.type === "tool_result") items.push({ kind: "tool_result", content: resultContent(b), is_error: !!b.is_error });
+    else if (b.type === "tool_result") {
+      items.push({ kind: "tool_result", content: resultContent(b), is_error: !!b.is_error, visual: visuals.get(b.tool_use_id) });
+    }
   }
   const stop = s.request?.stop_reason;
   if (stop === "max_tokens" || stop === "refusal") items.push({ kind: "notice", notice: stop });
@@ -350,7 +354,7 @@ function renderStored(messages, runs = [], visuals = []) {
     }
     for (const s of steps) {
       if (s.request) trace.usage(s.request);
-      for (const item of blockItems(s)) {
+      for (const item of blockItems(s, visualsById)) {
         trace.add(item);
         if (item.kind === "tool_call" && !answered.has(item.id)) addRuns(trace, item.id);
       }
@@ -591,11 +595,14 @@ async function streamReply(url, body) {
         trace.add({ kind: "server_tool", input: event.data.input, results: event.data.results });
       } else if (event.name === "tool_result") {
         const d = event.data;
-        if (!d.is_error && toolNames.get(d.tool_use_id) === "visualize") {
-          reply.card(d.content);
+        // A Visual is what a visualize call returns when it succeeds; a
+        // reload knows the same calls from the Conversation's `visuals`.
+        const visual = !d.is_error && toolNames.get(d.tool_use_id) === "visualize" ? d.content : undefined;
+        if (visual) {
+          reply.card(visual);
           replyText = "";
         }
-        trace.add({ kind: "tool_result", content: d.content, is_error: d.is_error });
+        trace.add({ kind: "tool_result", content: d.content, is_error: d.is_error, visual });
       } else if (event.name === "notice") {
         trace.add({ kind: "notice", notice: event.data.kind });
       } else if (event.name === "error") {

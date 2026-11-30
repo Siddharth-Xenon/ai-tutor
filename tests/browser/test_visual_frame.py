@@ -10,9 +10,11 @@ package but no browser). Install the browser once with
 ``playwright install chromium``; run only these cases with ``pytest -m browser``.
 """
 
+import re
 import threading
 import time
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -96,21 +98,20 @@ def browser() -> Iterator[Browser]:
         launched.close()
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def model() -> ScriptedModelClient:
-    """Shared by every case: each scripts its own replies before it asks."""
+    """Each case's own: a reply one case leaves unused can't reach the next."""
     return ScriptedModelClient()
 
 
-@pytest.fixture(scope="module")
-def app_url(
-    tmp_path_factory: pytest.TempPathFactory, model: ScriptedModelClient
-) -> Iterator[str]:
-    """The real app on a free local port, served from a thread by uvicorn.
+@pytest.fixture
+def app_url(tmp_path: Path, model: ScriptedModelClient) -> Iterator[str]:
+    """The real app on a free local port, served from a thread by uvicorn,
+    with its own database for each case.
 
     All database work runs on uvicorn's loop, the only one that touches the
     async engine and the scripted model."""
-    data = tmp_path_factory.mktemp("browser")
+    data = tmp_path
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         database_url=f"sqlite+aiosqlite:///{data / 'test.db'}",
@@ -232,3 +233,31 @@ def test_a_visual_that_throws_shows_the_broken_notice(
         "Ask the Tutor to explain the idea another way."
     )
     expect(card.locator("iframe")).to_have_count(0)
+
+
+def test_a_reloaded_visual_sits_at_its_call_and_opens_larger_sandboxed(
+    page: Page, model: ScriptedModelClient
+) -> None:
+    show_visual(page, model, PROJECTILE)
+
+    page.reload()
+    page.locator("#conversation-list li").first.click()
+
+    # Text, card, text: the card sits where the Tutor called visualize.
+    reply = page.locator(".message.assistant")
+    parts = reply.locator(":scope > *")
+    expect(parts).to_have_count(3)
+    expect(parts.nth(0)).to_have_text("Let me show you.")
+    expect(parts.nth(1)).to_have_class("visual-card")
+    expect(parts.nth(2)).to_have_text("Try a few angles.")
+    # The Trace names the Visual as the live stream did.
+    visual_lines = page.locator(".trace li", has_text=re.compile(r"^Visual: "))
+    expect(visual_lines).to_have_text(["Visual: Projectile range"])
+
+    reply.locator(".visual-open").click()
+
+    dialog = page.locator("dialog.visual-dialog")
+    expect(dialog).to_be_visible()
+    assert dialog.locator("iframe").get_attribute("sandbox") == "allow-scripts"
+    larger = page.frame_locator("dialog.visual-dialog iframe")
+    expect(larger.locator("#range")).to_have_text("Range: 35.3 m")

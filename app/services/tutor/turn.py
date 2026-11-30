@@ -51,22 +51,20 @@ from app.services.agent.tool import ToolRegistry
 from app.services.agent.tracing import NOOP_TRACER, RunObserver
 from app.services.agent.usage import RequestMetadata, to_json
 from app.services.learning.grader import Grader, GradeVerdict, verdict_of
+from app.services.learning.quiz import (
+    AskQuizInput,
+    QuizAnswer,
+    check_answers,
+    free_text_briefs,
+    resolve_quiz,
+)
 from app.services.tutor.context import (
     CONTEXT_ROLE,
     context_snapshot,
     to_api_history,
 )
 from app.services.tutor.conversations import title_from_message
-from app.services.tutor.quiz import (
-    ASK_QUIZ,
-    AskQuizInput,
-    QuizAnswer,
-    QuizPendingEvent,
-    check_answers,
-    free_text_briefs,
-    redact,
-    resolve_quiz,
-)
+from app.services.tutor.quiz import ASK_QUIZ, QuizPendingEvent, redact
 from app.services.tutor.specs import tutor_spec
 
 type TutorEvent = SubagentEvent | QuizPendingEvent

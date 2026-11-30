@@ -88,10 +88,9 @@ def _payload(event: TutorEvent) -> BaseModel:
             raise ValueError("A raw pause must not reach the browser")
         case ContextMessageEvent(text=text, run_id=run_id):
             return ContextMessagePayload(run_id=run_id, text=text)
-        case QuizPendingEvent(tool_use_id=tool_use_id, quiz=quiz, run_id=run_id):
-            return QuizPendingPayload.model_validate(
-                {"run_id": run_id, "tool_use_id": tool_use_id, "quiz": quiz}
-            )
+        case QuizPendingEvent() as pending:
+            # Read by attribute, as PendingQuizOut reads a stored Quiz.
+            return QuizPendingPayload.model_validate(pending)
 
 
 def encode(event: TutorEvent) -> str:

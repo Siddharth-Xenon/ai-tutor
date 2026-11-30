@@ -160,12 +160,19 @@ def build_container(
     library = LibraryIndex(
         vectorizer,
         store,
+        namespace=settings.vector_namespace,
         embedding_model=settings.embedding_model,
         batch_size=settings.upsert_batch_size,
         visibility_timeout_s=settings.visibility_timeout_s,
     )
     search: Tool = SearchSources(
-        LibrarySearch(database, vectorizer, store, top_n=settings.retrieval_top_n)
+        LibrarySearch(
+            database,
+            vectorizer,
+            store,
+            namespace=settings.vector_namespace,
+            top_n=settings.retrieval_top_n,
+        )
     )
     if demo is not None:
         # Playback: the stored result for the same query, nothing searched.

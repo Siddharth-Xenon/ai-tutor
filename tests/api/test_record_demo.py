@@ -1,6 +1,7 @@
 """Seam 1: ``scripts/record_demo.py`` records its Conversations through the
 real app, here with a fake at every port and a scripted model, and demo mode
-plays each one back from the database it wrote."""
+plays each one back from the database it wrote. The recording's vectors stay
+in a namespace of their own, never the User's Library."""
 
 from pathlib import Path
 from typing import Any
@@ -8,10 +9,16 @@ from typing import Any
 import httpx
 import pytest
 
-from app.core.config import Settings
+from app.core.config import LIBRARY_NAMESPACE, Settings
 from app.core.container import build_container
 from app.main import create_app
-from scripts.record_demo import TURNS, record
+from scripts.record_demo import (
+    RECORDING_NAMESPACE,
+    TURNS,
+    record,
+    running,
+    wait_until_ingested,
+)
 from tests.api.conftest import fake_container, parse_sse, send
 from tests.fakes.extractor import FakeExtractor, fake_document
 from tests.fakes.model import ScriptedModelClient, ScriptedReply, ToolCall
@@ -86,6 +93,7 @@ def db_settings(tmp_path: Path) -> Settings:
         _env_file=None,  # pyright: ignore[reportCallIssue]
         database_url=f"sqlite+aiosqlite:///{tmp_path / 'fixture.db'}",
         upload_dir=str(tmp_path / "uploads"),
+        vector_namespace=RECORDING_NAMESPACE,
     )
 
 
@@ -98,6 +106,9 @@ async def test_recording_writes_every_turn_and_demo_mode_replays_it(
 ) -> None:
     model = scripted_session()
     store = FakeVectorStore()
+    # The User's real Library: the fresh fixture's Chunk ids start at 1 too.
+    real = {"1": ([1.0] + [0.0] * 1535, {"chunk_id": "1", "source_id": "mine"})}
+    store.namespaces[LIBRARY_NAMESPACE] = dict(real)
 
     await record(
         fake_container(db_settings, model=model, store=store), "l.pdf", LECTURE
@@ -105,6 +116,12 @@ async def test_recording_writes_every_turn_and_demo_mode_replays_it(
 
     assert len(model.requests) == 9  # every scripted reply was used
     assert store.closed
+    # Indexed, searched and emptied in its own namespace; the Library untouched.
+    assert {ns for _, ns in store.calls} == {RECORDING_NAMESPACE}
+    assert ("upsert", RECORDING_NAMESPACE) in store.calls
+    assert ("query", RECORDING_NAMESPACE) in store.calls
+    assert store.namespaces[RECORDING_NAMESPACE] == {}
+    assert store.namespaces[LIBRARY_NAMESPACE] == real
 
     demo = build_container(
         db_settings,
@@ -161,3 +178,34 @@ async def test_recording_refuses_repeated_first_messages_before_any_call(
         )
 
     assert model.requests == []
+
+
+async def test_recording_refuses_the_library_namespace_before_any_call(
+    db_settings: Settings,
+) -> None:
+    # Recording into the Library would overwrite the User's vectors that share
+    # the fresh fixture's Chunk ids.
+    model = ScriptedModelClient()
+    store = FakeVectorStore()
+    settings = db_settings.model_copy(update={"vector_namespace": LIBRARY_NAMESPACE})
+
+    with pytest.raises(ValueError, match="namespace"):
+        await record(
+            fake_container(settings, model=model, store=store), "l.pdf", LECTURE
+        )
+
+    assert model.requests == []
+    assert store.calls == []
+
+
+async def test_waiting_for_a_source_the_library_lacks_fails_clearly(
+    db_settings: Settings,
+) -> None:
+    app = create_app(fake_container(db_settings))
+    transport = httpx.ASGITransport(app=app)
+    async with (
+        running(app),
+        httpx.AsyncClient(transport=transport, base_url="http://record") as client,
+    ):
+        with pytest.raises(RuntimeError, match="not in the Library"):
+            await wait_until_ingested(client, "no-such-source")

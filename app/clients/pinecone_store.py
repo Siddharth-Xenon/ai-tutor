@@ -5,7 +5,8 @@ failure maps to ``VectorStoreError``. The data-plane host is looked up once
 from the control plane and cached.
 """
 
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
@@ -17,6 +18,18 @@ CONTROL_PLANE = "https://api.pinecone.io"
 API_VERSION = "2025-04"
 DIMENSIONS = 1536
 FETCH_BATCH = 100  # ids per fetch request, to keep the URL short
+
+
+@contextmanager
+def _reading(what: str) -> Generator[None]:
+    """Maps a reply that is not JSON, or not the expected shape, to
+    ``VectorStoreError`` (a proxy's HTML error page, an API version change)."""
+    try:
+        yield
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise VectorStoreError(
+            f"Pinecone sent an unreadable {what} reply: {type(exc).__name__}."
+        ) from exc
 
 
 class PineconeVectorStore:
@@ -87,7 +100,8 @@ class PineconeVectorStore:
     async def _data_url(self, path: str) -> str:
         if self._host is None:
             response = await self._send("GET", f"{CONTROL_PLANE}/indexes/{self._index}")
-            self._host = str(response.json()["host"])
+            with _reading("index"):
+                self._host = str(response.json()["host"])
         return f"https://{self._host}{path}"
 
     async def upsert(
@@ -117,10 +131,13 @@ class PineconeVectorStore:
                 "includeMetadata": True,
             },
         )
-        return [
-            VectorMatch(str(m["id"]), float(m["score"]), dict(m.get("metadata") or {}))
-            for m in response.json().get("matches", [])
-        ]
+        with _reading("query"):
+            return [
+                VectorMatch(
+                    str(m["id"]), float(m["score"]), dict(m.get("metadata") or {})
+                )
+                for m in response.json().get("matches", [])
+            ]
 
     async def fetch(
         self, namespace: str, ids: Sequence[str]
@@ -132,9 +149,10 @@ class PineconeVectorStore:
             response = await self._send(
                 "GET", await self._data_url("/vectors/fetch"), params=params
             )
-            vectors: dict[str, Any] = response.json().get("vectors", {})
-            for id_, vector in vectors.items():
-                found[id_] = dict(vector.get("metadata") or {})
+            with _reading("fetch"):
+                vectors: dict[str, Any] = response.json().get("vectors", {})
+                for id_, vector in vectors.items():
+                    found[id_] = dict(vector.get("metadata") or {})
         return found
 
     async def list_ids(self, namespace: str) -> list[str]:
@@ -147,10 +165,11 @@ class PineconeVectorStore:
             response = await self._send(
                 "GET", await self._data_url("/vectors/list"), params=params
             )
-            body: dict[str, Any] = response.json()
-            ids += [str(v["id"]) for v in body.get("vectors", [])]
-            pagination: dict[str, Any] = body.get("pagination") or {}
-            token = str(pagination["next"]) if pagination.get("next") else None
+            with _reading("list"):
+                body: dict[str, Any] = response.json()
+                ids += [str(v["id"]) for v in body.get("vectors", [])]
+                pagination: dict[str, Any] = body.get("pagination") or {}
+                token = str(pagination["next"]) if pagination.get("next") else None
             if not token:
                 return ids
 
@@ -164,3 +183,6 @@ class PineconeVectorStore:
                 json={"ids": list(ids[start : start + 1000]), "namespace": namespace},
                 ok=(404,),  # an unknown namespace holds nothing to delete
             )
+
+    async def close(self) -> None:
+        await self._http.aclose()

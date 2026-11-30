@@ -56,6 +56,7 @@ class FakeVectorStore:
         self.upsert_batches: list[int] = []
         self.fail_next: Exception | None = None
         self.lag = lag
+        self.closed = False
         self._pending: list[tuple[int, str, str, Entry]] = []
 
     def _maybe_fail(self) -> None:
@@ -120,3 +121,6 @@ class FakeVectorStore:
         self._pending = [
             p for p in self._pending if not (p[1] == namespace and p[2] in ids)
         ]
+
+    async def close(self) -> None:
+        self.closed = True

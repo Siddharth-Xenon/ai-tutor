@@ -15,10 +15,6 @@ response run and their results are held, not sent; the sink stores the pause
 and the stream ends with a ``PausedEvent``. Only one pause per response: any
 further call to the pause tool gets an ``is_error`` result.
 
-A tool in ``spec.once_per_run`` runs at most once per run: its first valid
-call runs, and any later one, in the same response or a later round, gets an
-``is_error`` result without running.
-
 A valid call to ``spec.final_tool`` ends the run at once: the call is the
 result, so nothing runs and no tool results are stored. An invalid one gets
 its ``is_error`` result like any other tool, so the model can try again.
@@ -78,10 +74,6 @@ logger = logging.getLogger(__name__)
 
 MODEL_FAILED = "The Tutor could not reply. Try again."
 ONE_PAUSE = "Only one {name} call is allowed per response. This one was not run."
-ONCE_PER_RUN = (
-    "Only one {name} call is allowed per reply. This one was not run; "
-    "continue without it."
-)
 
 NOTICES: dict[str, str] = {
     "max_tokens": "The reply was cut off because it reached the length limit.",
@@ -159,7 +151,6 @@ class AgentLoop:
     ) -> AsyncGenerator[SubagentEvent]:
         messages = list(history)
         rounds = 0
-        ran_once: set[str] = set()  # names from spec.once_per_run already run
         while True:
             response: ModelResponse | None = None
             async for event in self._request(spec, messages, sink, agent):
@@ -203,11 +194,10 @@ class AgentLoop:
                 yield TurnEndEvent(stop)
                 return
             pause = _pause_call(spec, calls)
-            repeats = _repeat_calls(spec, calls, ran_once)
             emitted: asyncio.Queue[SubagentEvent] = asyncio.Queue()
             gathered = asyncio.gather(
                 *(
-                    self._outcome(spec, call, pause, repeats, emitted, runs, agent)
+                    self._outcome(spec, call, pause, emitted, runs, agent)
                     for call in calls
                     if call is not pause
                 )
@@ -242,7 +232,6 @@ class AgentLoop:
         spec: AgentSpec,
         call: ContentBlock,
         pause: ContentBlock | None,
-        repeats: set[str],
         emitted: asyncio.Queue[SubagentEvent],
         runs: AgentRunStore | None,
         agent: Span,
@@ -265,11 +254,7 @@ class AgentLoop:
         current_span.set(tool or agent)
         outcome: ToolOutcome | None = None
         try:
-            if call["id"] in repeats:
-                outcome = error_outcome(
-                    call["id"], ONCE_PER_RUN.format(name=call["name"])
-                )
-            elif pause is not None and call["name"] == spec.pause_tool:
+            if pause is not None and call["name"] == spec.pause_tool:
                 outcome = spec.tools.validate(call) or error_outcome(
                     call["id"], ONE_PAUSE.format(name=spec.pause_tool)
                 )
@@ -409,25 +394,6 @@ def _pause_call(spec: AgentSpec, calls: list[ContentBlock]) -> ContentBlock | No
         ),
         None,
     )
-
-
-def _repeat_calls(
-    spec: AgentSpec, calls: list[ContentBlock], ran_once: set[str]
-) -> set[str]:
-    """Ids of the calls to a ``spec.once_per_run`` tool that must not run:
-    every valid call after the first in the run. Adds the names that run now
-    to ``ran_once``. An invalid call claims nothing: it gets its own
-    ``is_error`` result from the registry."""
-    repeats: set[str] = set()
-    for call in calls:
-        name = call["name"]
-        if name not in spec.once_per_run or spec.tools.validate(call) is not None:
-            continue
-        if name in ran_once:
-            repeats.add(call["id"])
-        else:
-            ran_once.add(name)
-    return repeats
 
 
 def _server_tool_events(content: list[ContentBlock]) -> list[ServerToolEvent]:

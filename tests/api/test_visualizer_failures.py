@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from tests.api.conftest import parse_sse, send
+from tests.api.test_quiz import quiz
 from tests.api.test_visualizer import (
     API,
     converse,
@@ -68,6 +69,60 @@ async def test_a_second_visualize_in_a_later_round_starts_no_run(
     assert second["is_error"] is True
     assert result_for(model, str(second["tool_use_id"]))["is_error"] is True
     assert [n for n, _ in parse_sse(body)].count("subagent_start") == 1
+    detail = (await client.get(f"{API}/{cid}")).json()
+    assert [r["status"] for r in detail["agent_runs"]] == ["completed"]
+
+
+async def test_a_second_visualize_after_a_quiz_answer_starts_no_run(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    # The resume after a Quiz answer continues the same reply.
+    model.script(
+        ScriptedReply("Look.", tool_calls=[visualize()]),
+        ScriptedReply("", tool_calls=[submit_visual()]),
+        ScriptedReply("Check yourself.", tool_calls=[quiz()]),
+    )
+    cid, body = await converse(client, "Show me projectile motion")
+    quiz_id = parse_sse(body)[-1][1]["tool_use_id"]
+    model.script(
+        ScriptedReply("One more.", tool_calls=[visualize(idea="Drag matters.")]),
+        ScriptedReply("Try the slider."),
+    )
+
+    response = await client.post(
+        f"{API}/{cid}/quiz",
+        json={"tool_use_id": quiz_id, "answers": [{"option": 0}]},
+    )
+
+    (second,) = visualize_results(response.text)
+    assert second["is_error"] is True
+    assert "one visualize" in str(second["content"]).lower()
+    assert "subagent_start" not in [n for n, _ in parse_sse(response.text)]
+    detail = (await client.get(f"{API}/{cid}")).json()
+    assert [r["status"] for r in detail["agent_runs"]] == ["completed"]
+    assert len(detail["visuals"]) == 1
+
+
+async def test_a_second_visualize_after_a_retry_starts_no_run(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    # Retry continues the unfinished reply, which already made its Visual.
+    model.script(
+        ScriptedReply("Look.", tool_calls=[visualize()]),
+        ScriptedReply("", tool_calls=[submit_visual()]),
+        ScriptedReply("", error=RuntimeError("down")),
+    )
+    cid, _ = await converse(client, "Show me projectile motion")
+    model.script(
+        ScriptedReply("Again.", tool_calls=[visualize(idea="Drag matters.")]),
+        ScriptedReply("Try the slider."),
+    )
+
+    response = await client.post(f"{API}/{cid}/retry")
+
+    (second,) = visualize_results(response.text)
+    assert second["is_error"] is True
+    assert "one visualize" in str(second["content"]).lower()
     detail = (await client.get(f"{API}/{cid}")).json()
     assert [r["status"] for r in detail["agent_runs"]] == ["completed"]
 

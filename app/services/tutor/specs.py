@@ -4,7 +4,7 @@ from app.core.config import Settings
 from app.services.agent.spec import AgentSpec
 from app.services.agent.tool import ToolRegistry
 from app.services.tutor.quiz import ASK_QUIZ
-from app.services.tutor.visuals import SUBMIT_VISUAL, VISUALIZE, VISUALIZER
+from app.services.tutor.visuals import SUBMIT_VISUAL, VISUALIZER
 from app.utils.prompts import load_prompt
 
 __all__ = ["load_prompt", "researcher_spec", "tutor_spec", "visualizer_spec"]
@@ -25,8 +25,6 @@ def tutor_spec(settings: Settings, tools: ToolRegistry) -> AgentSpec:
         tools=tools,
         server_tools=(WEB_SEARCH,),
         pause_tool=ASK_QUIZ,
-        # One Visual per reply keeps replies focused and bounds their cost.
-        once_per_run=frozenset({VISUALIZE}),
     )
 
 

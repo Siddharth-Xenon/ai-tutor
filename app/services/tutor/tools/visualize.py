@@ -9,7 +9,7 @@ Trace payload, and stays stored in the Visualizer's run.
 
 from typing import Any, ClassVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.core.ports import SpanKind
 from app.services.agent.calls import current_call
@@ -24,6 +24,8 @@ from app.services.tutor.visuals import (
     CheckVisualInput,
     SubmitVisualInput,
     Visual,
+    VisualizeInput,
+    current_reply_visual,
     describe_issues,
 )
 from app.utils.html_syntax import check_html_syntax
@@ -31,29 +33,10 @@ from app.utils.html_syntax import check_html_syntax
 VISUALIZE_FAILED = (
     "The Visualizer could not finish ({status}). Continue without a Visual."
 )
-
-
-class VisualizeInput(BaseModel):
-    concept: str = Field(
-        min_length=1,
-        max_length=200,
-        pattern=r"\S",
-        description="The Concept's name. Reuse an existing name when it fits.",
-    )
-    idea: str = Field(
-        min_length=1,
-        max_length=1000,
-        pattern=r"\S",
-        description="The one idea the Visual must show.",
-    )
-    interaction: str = Field(
-        min_length=1,
-        max_length=500,
-        pattern=r"\S",
-        description=(
-            "What the User should be able to do, e.g. 'drag the right-angle vertex'."
-        ),
-    )
+ONE_PER_REPLY = (
+    "Only one visualize call is allowed per reply. This one was not run; "
+    "continue without it."
+)
 
 
 def visualize_brief(concept: str, idea: str, interaction: str) -> str:
@@ -119,9 +102,15 @@ class Visualize:
         self._spec = spec
 
     async def run(self, tool_input: Any) -> Any:
-        """Raises ``ToolError`` for any run that does not complete (error,
-        refusal, cap), so the Tutor gets an ``is_error`` result."""
+        """Raises ``ToolError`` for a second call in the reply, which starts
+        no run, and for any run that does not complete (error, refusal, cap),
+        so the Tutor gets an ``is_error`` result."""
         assert isinstance(tool_input, VisualizeInput)
+        # Claimed before the first await, so of two calls in one response the
+        # first one runs (ReplyVisual).
+        reply = current_reply_visual.get()
+        if reply is not None and not reply.claim():
+            raise ToolError(ONE_PER_REPLY)
         call = current_call.get()
         if call is None or call.runs is None:
             raise RuntimeError("visualize must run inside an agent loop with a store")

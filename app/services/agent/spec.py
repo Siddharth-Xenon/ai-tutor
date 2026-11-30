@@ -25,7 +25,3 @@ class AgentSpec:
     final_tool: str | None = None
     """A client tool whose valid call ends the run: its input is the run's
     result (the Grader's ``submit_grade``). It is never run."""
-    once_per_run: frozenset[str] = frozenset()
-    """Client tools that run at most once per run (the Tutor's ``visualize``,
-    once per reply). The first valid call runs; later ones, in the same
-    response or a later round, get an ``is_error`` result and do not run."""

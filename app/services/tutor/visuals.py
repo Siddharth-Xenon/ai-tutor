@@ -10,11 +10,13 @@ built, for the live stream and for stored Conversations alike.
 """
 
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from app.core.ports import ApiMessage, ContentBlock
 from app.utils.html_syntax import SyntaxIssue, check_html_syntax
 
 VISUALIZER = "visualizer"
@@ -38,6 +40,95 @@ def describe_issues(issues: Sequence[SyntaxIssue]) -> str:
     if not issues:
         return NO_ERRORS
     return "\n".join(f"Line {i.line}, column {i.column}: {i.message}" for i in issues)
+
+
+class VisualizeInput(BaseModel):
+    concept: str = Field(
+        min_length=1,
+        max_length=200,
+        pattern=r"\S",
+        description="The Concept's name. Reuse an existing name when it fits.",
+    )
+    idea: str = Field(
+        min_length=1,
+        max_length=1000,
+        pattern=r"\S",
+        description="The one idea the Visual must show.",
+    )
+    interaction: str = Field(
+        min_length=1,
+        max_length=500,
+        pattern=r"\S",
+        description=(
+            "What the User should be able to do, e.g. 'drag the right-angle vertex'."
+        ),
+    )
+
+
+class ReplyVisual:
+    """Whether the Tutor's current reply has made its one ``visualize`` call.
+
+    A reply is everything the Tutor says after one User message. It can span
+    several loop runs: a Quiz pauses the run and its answer resumes the reply
+    in a new one, and Retry continues an unfinished reply. So the gate lives
+    here, where replies are known, not in the loop: ``TutorTurn`` seeds one
+    from the reply's stored calls before each run (``visualized``) and sets it
+    in ``current_reply_visual``.
+    """
+
+    __slots__ = ("_claimed",)
+
+    def __init__(self, claimed: bool = False) -> None:
+        self._claimed = claimed
+
+    def claim(self) -> bool:
+        """Claim the reply's Visual: True for the first caller only. Calls
+        claim before their first ``await``, so of two calls in one response
+        the first one runs."""
+        if self._claimed:
+            return False
+        self._claimed = True
+        return True
+
+
+current_reply_visual: ContextVar[ReplyVisual | None] = ContextVar(
+    "current_reply_visual", default=None
+)
+"""The running reply's gate. Unset outside a Tutor reply, where nothing limits
+``visualize``."""
+
+
+def visualized(history: Sequence[ApiMessage]) -> bool:
+    """Whether the reply at the end of ``history`` already made a valid
+    ``visualize`` call. The reply starts after the last user-role message that
+    is more than tool results: the User's message (with its context message),
+    not a Quiz answer or a tail repair, which continue the same reply. An
+    invalid call claimed nothing, as when it was first made."""
+    start = next(
+        (
+            i + 1
+            for i in range(len(history) - 1, -1, -1)
+            if history[i]["role"] == "user"
+            and any(b.get("type") != "tool_result" for b in history[i]["content"])
+        ),
+        0,
+    )
+    return any(
+        _is_valid_visualize(block)
+        for message in history[start:]
+        if message["role"] == "assistant"
+        for block in message["content"]
+    )
+
+
+def _is_valid_visualize(block: ContentBlock) -> bool:
+    if block.get("type") != "tool_use" or block.get("name") != VISUALIZE:
+        return False
+    try:
+        VisualizeInput.model_validate(block.get("input") or {})
+    except ValidationError:
+        return False
+    return True
 
 
 class CheckVisualInput(BaseModel):

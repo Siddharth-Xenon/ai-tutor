@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     tutor_max_tokens: int = Field(default=64_000, gt=0)
     # Tool rounds per Tutor run; reaching it ends the turn with a notice.
     tutor_max_tool_rounds: int = Field(default=15, gt=0)
+    context_max_concepts: int = Field(default=50, gt=0)
 
     prices: dict[str, ModelPrice] = Field(default_factory=_default_prices)
 

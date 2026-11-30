@@ -10,6 +10,17 @@ const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(text));
 const visibleText = (blocks) =>
   blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
 
+// Web citations: each cited text block gets numbered chips linking its pages.
+const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+function citedText(blocks) {
+  return blocks.filter((b) => b.type === "text").map((b) => {
+    const urls = (b.citations ?? []).filter((c) => c.url);
+    const chips = urls.map((c) =>
+      ` <a class="citation" href="${escapeHtml(c.url)}" title="${escapeHtml(c.title ?? c.url)}" target="_blank" rel="noopener">[${escapeHtml(new URL(c.url).hostname)}]</a>`);
+    return b.text + chips.join("");
+  }).join("");
+}
+
 function addMessage(role, text) {
   const el = document.createElement("div");
   el.className = `message ${role}`;
@@ -28,6 +39,7 @@ const NOTICES = {
   max_tokens: "The reply was cut off because it reached the length limit.",
   refusal: "The model declined to continue this reply.",
   tool_round_cap: "The reply stopped after reaching the tool step limit.",
+  stopped: "Stopped.",
 };
 const short = (value) => (typeof value === "string" ? value : JSON.stringify(value));
 
@@ -35,7 +47,12 @@ function traceLine(item) {
   const li = document.createElement("li");
   if (item.kind === "thinking") li.textContent = `Thinking: ${item.text}`;
   else if (item.kind === "tool_call") li.textContent = `Call ${item.name} ${short(item.input)}`;
-  else if (item.kind === "tool_result") {
+  else if (item.kind === "server_tool") {
+    const hits = Array.isArray(item.results)
+      ? item.results.map((r) => `${r.title} <${r.url}>`).join("; ")
+      : `Error: ${short(item.results)}`;
+    li.textContent = `Web search ${short(item.input?.query ?? item.input)}: ${hits}`;
+  } else if (item.kind === "tool_result") {
     li.textContent = `${item.is_error ? "Error" : "Result"}: ${short(item.content)}`;
     li.classList.toggle("is-error", item.is_error);
   } else if (item.kind === "notice") li.textContent = `Notice: ${NOTICES[item.notice] ?? item.notice}`;
@@ -86,12 +103,17 @@ function renderStored(messages) {
       steps.push(messages[i++]);
     }
     if (!steps.length) continue;
-    const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => visibleText(s.content)).join(""));
+    const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => citedText(s.content)).join(""));
     const trace = createTrace(reply);
     for (const s of steps) {
       for (const b of s.content) {
         if (b.type === "thinking" && b.thinking) trace.add({ kind: "thinking", text: b.thinking });
-        else if (b.type === "tool_use") trace.add({ kind: "tool_call", name: b.name, input: b.input });
+        else if (b.type === "server_tool_use") {
+          const result = s.content.find((r) => r.tool_use_id === b.id && r.type.endsWith("_tool_result"));
+          const content = result?.content;
+          const results = Array.isArray(content) ? content.map((h) => ({ url: h.url, title: h.title })) : content?.error_code;
+          trace.add({ kind: "server_tool", input: b.input, results });
+        } else if (b.type === "tool_use") trace.add({ kind: "tool_call", name: b.name, input: b.input });
         else if (b.type === "tool_result") trace.add({ kind: "tool_result", content: resultContent(b), is_error: !!b.is_error });
       }
       const stop = s.request?.stop_reason;
@@ -148,22 +170,37 @@ async function* readEvents(response) {
   }
 }
 
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const text = input.value.trim();
-  if (!text) return;
-  if (!currentId) await newConversation();
-  input.value = "";
-  form.querySelector("button").disabled = true;
-  addMessage("user", text);
+// Stop aborts the request; the server treats that as a disconnect and cancels
+// the run. A failed request offers Retry, which re-runs from stored history.
+const sendButton = document.getElementById("send");
+const stopButton = document.getElementById("stop");
+let controller = null;
+stopButton.onclick = () => controller?.abort();
+
+function showRetry(afterEl) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "retry";
+  button.textContent = "Retry";
+  button.onclick = () => { button.remove(); streamReply(`${api}/${currentId}/retry`, null); };
+  afterEl.after(button);
+}
+
+async function streamReply(url, body) {
+  sendButton.disabled = true;
+  stopButton.hidden = false;
+  controller = new AbortController();
   const reply = addMessage("assistant", "");
   let replyText = "";
+  let failed = null;
+  let cited = false;
   const trace = createTrace(reply);
   try {
-    const response = await fetch(`${api}/${currentId}/messages`, {
+    const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: body === null ? undefined : JSON.stringify(body),
+      signal: controller.signal,
     });
     if (!response.ok) throw new Error((await response.json()).error?.message ?? "Request failed");
     for await (const event of readEvents(response)) {
@@ -175,21 +212,41 @@ form.addEventListener("submit", async (e) => {
         trace.add({ kind: "thinking", text: event.data.text });
       } else if (event.name === "tool_call") {
         trace.add({ kind: "tool_call", name: event.data.name, input: event.data.input });
+      } else if (event.name === "server_tool") {
+        trace.add({ kind: "server_tool", input: event.data.input, results: event.data.results });
       } else if (event.name === "tool_result") {
         trace.add({ kind: "tool_result", content: event.data.content, is_error: event.data.is_error });
       } else if (event.name === "notice") {
         trace.add({ kind: "notice", notice: event.data.kind });
       } else if (event.name === "error") {
-        addMessage("error", event.data.message);
+        failed = addMessage("error", event.data.message);
+      } else if (event.name === "turn_end") {
+        cited = true;
       }
     }
   } catch (err) {
-    addMessage("error", err.message);
+    if (err.name === "AbortError") trace.add({ kind: "notice", notice: "stopped" });
+    else failed = addMessage("error", err.message);
   } finally {
     trace.finish();
-    form.querySelector("button").disabled = false;
-    await loadList();
+    if (failed) showRetry(failed);
+    controller = null;
+    stopButton.hidden = true;
+    sendButton.disabled = false;
+    // Citations live only in the stored blocks: re-render the finished turn.
+    if (cited) await openConversation(currentId);
+    else await loadList();
   }
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  if (!currentId) await newConversation();
+  input.value = "";
+  addMessage("user", text);
+  await streamReply(`${api}/${currentId}/messages`, { text });
 });
 
 input.addEventListener("keydown", (e) => {

@@ -1,5 +1,7 @@
 """Conversation endpoints: create, list, reopen, send a message (SSE)."""
 
+from collections.abc import AsyncIterator
+
 from fastapi import APIRouter, status
 from fastapi.responses import StreamingResponse
 
@@ -10,6 +12,7 @@ from app.schemas.conversation import (
     ConversationOut,
     SendMessage,
 )
+from app.services.agent.events import RunEvent
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -52,7 +55,25 @@ async def send_message(
 
     An unknown Conversation fails with a JSON 404 before the stream opens.
     """
-    events = await turn.start(conversation_id, body.text)
+    return _event_stream(await turn.start(conversation_id, body.text))
+
+
+@router.post(
+    "/{conversation_id}/retry",
+    response_class=StreamingResponse,
+    status_code=status.HTTP_200_OK,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def retry_turn(conversation_id: str, turn: TutorTurnDep) -> StreamingResponse:
+    """Re-run the last turn from stored history; adds no message.
+
+    Stop is not an endpoint: the client aborts its request, and the server
+    treats that as a disconnect, which cancels the run at once.
+    """
+    return _event_stream(await turn.retry(conversation_id))
+
+
+def _event_stream(events: AsyncIterator[RunEvent]) -> StreamingResponse:
     return StreamingResponse(
         sse_stream(events),
         media_type="text/event-stream",

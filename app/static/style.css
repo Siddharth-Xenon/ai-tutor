@@ -33,3 +33,10 @@ body { margin: 0; height: 100vh; display: flex; font: 15px/1.5 system-ui, sans-s
 .trace li { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .trace .is-error { color: #c0392b; }
 .notice { max-width: 760px; margin: 0 auto 16px; padding: 6px 14px; border-left: 3px solid var(--accent); color: var(--muted); }
+.retry { display: block; margin: 0 auto 16px; }
+
+.citation {
+  font-size: 0.8em;
+  text-decoration: none;
+  opacity: 0.8;
+}

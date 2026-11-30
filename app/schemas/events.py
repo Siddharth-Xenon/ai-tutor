@@ -43,3 +43,11 @@ class TurnEndPayload(BaseModel):
 class ErrorPayload(BaseModel):
     run_id: str | None
     message: str
+
+
+class ServerToolPayload(BaseModel):
+    run_id: str | None
+    id: str
+    name: str
+    input: Any
+    results: Any

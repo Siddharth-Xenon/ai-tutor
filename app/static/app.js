@@ -181,32 +181,65 @@ function resultContent(block) {
   try { return JSON.parse(text); } catch { return text; }
 }
 
+// The User's side of a Quiz: each question with its answer (the option text or
+// the free text), or the skip when `answers` is null. Live and reload share it.
+function quizAnswerText(quiz, answers) {
+  if (!answers) return `Skipped the Quiz: ${quiz.concept}`;
+  const lines = quiz.questions.map((q, n) => `${n + 1}. ${q.prompt}\nAnswer: ${answers[n] ?? ""}`);
+  return [`Quiz: ${quiz.concept}`, ...lines].join("\n");
+}
+
 // Groups stored messages into turns: a User's text message, then the reply's
-// assistant responses and tool-result messages.
+// assistant responses and tool-result messages. A Quiz answer also opens a
+// turn: it is a user message with no text block, holding the ask_quiz result
+// plus the results held while the Quiz was open. The held results streamed
+// with the reply that asked the Quiz, so they stay in its Trace; the Grader
+// runs and the Quiz result open the next reply's Trace, as they stream live.
 function renderStored(messages, runs = []) {
+  const quizzes = new Map();  // ask_quiz tool_use id -> its input
+  for (const m of messages.filter((m) => m.role === "assistant")) {
+    for (const b of m.content) if (b.type === "tool_use" && b.name === "ask_quiz") quizzes.set(b.id, b.input);
+  }
+  const quizAnswer = (m) => (m.role === "user"
+    ? m.content.find((b) => b.type === "tool_result" && !b.is_error && quizzes.has(b.tool_use_id))
+    : undefined);
+  const opensTurn = (m) => m.role === "user" && (m.content.some((b) => b.type === "text") || Boolean(quizAnswer(m)));
+  const answered = new Set(messages.map(quizAnswer).filter(Boolean).map((b) => b.tool_use_id));
+  const addRuns = (trace, toolUseId) => {
+    for (const run of runs.filter((r) => r.parent_tool_use_id === toolUseId)) {
+      trace.add({ kind: "subagent", group: storedRunGroup(run) });
+      (run.requests ?? []).forEach((r) => trace.usage(r));
+    }
+  };
   let i = 0;
   while (i < messages.length) {
     const m = messages[i++];
-    if (m.role === "user") addMessage("user", visibleText(m.content));
+    const answer = quizAnswer(m);
+    if (answer) {
+      const result = resultContent(answer);
+      const answers = result?.skipped ? null : (result?.questions ?? []).map((q) => q.answer);
+      addMessage("user", quizAnswerText(quizzes.get(answer.tool_use_id), answers));
+    } else if (m.role === "user") addMessage("user", visibleText(m.content));
     const steps = [];
-    while (i < messages.length && !(messages[i].role === "user" && messages[i].content.some((b) => b.type === "text"))) {
-      steps.push(messages[i++]);
-    }
-    if (!steps.length) continue;
+    while (i < messages.length && !opensTurn(messages[i])) steps.push(messages[i++]);
+    // The reply paused on a Quiz: take its held results from the answer message.
+    const pausedOn = i < messages.length ? quizAnswer(messages[i]) : undefined;
+    if (pausedOn) steps.push({ role: "user", content: messages[i].content.filter((b) => b !== pausedOn) });
+    if (!steps.length && !answer) continue;
     const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => citedText(s.content)).join(""));
     const trace = createTrace(reply);
+    if (answer) {
+      addRuns(trace, answer.tool_use_id);
+      trace.add({ kind: "tool_result", content: resultContent(answer), is_error: false });
+    }
     for (const s of steps) {
       if (s.request) trace.usage(s.request);
       for (const item of blockItems(s)) {
         trace.add(item);
-        if (item.kind !== "tool_call") continue;
-        for (const run of runs.filter((r) => r.parent_tool_use_id === item.id)) {
-          trace.add({ kind: "subagent", group: storedRunGroup(run) });
-          (run.requests ?? []).forEach((r) => trace.usage(r));
-        }
+        if (item.kind === "tool_call" && !answered.has(item.id)) addRuns(trace, item.id);
       }
     }
-    if (steps[steps.length - 1].role === "user") trace.add({ kind: "notice", notice: "tool_round_cap" });
+    if (!pausedOn && steps.at(-1)?.role === "user") trace.add({ kind: "notice", notice: "tool_round_cap" });
     trace.finish();
   }
 }
@@ -327,16 +360,19 @@ function showQuiz(pending) {
   const skip = document.createElement("button");
   skip.type = "button";
   skip.textContent = "Skip";
-  const resolve = (body) => {
+  // `answers`: what the User picked, as text, for their turn in the chat.
+  const resolve = (body, answers) => {
     if (nextStep("quiz")) playback.next += 1;
     card.remove();
     lockChat(false);
+    addMessage("user", quizAnswerText(pending.quiz, answers));
     streamReply(`${api}/${currentId}/quiz`, { tool_use_id: pending.tool_use_id, ...body });
   };
-  submit.onclick = () => resolve({
-    answers: chosen.map((a) => (typeof a === "string" ? { text: a } : { option: a })),
-  });
-  skip.onclick = () => resolve({ skipped: true });
+  submit.onclick = () => resolve(
+    { answers: chosen.map((a) => (typeof a === "string" ? { text: a } : { option: a })) },
+    chosen.map((a, qi) => (typeof a === "string" ? a : pending.quiz.questions[qi].options[a])),
+  );
+  skip.onclick = () => resolve({ skipped: true }, null);
   card.append(submit, skip);
   pane.append(card);
   pane.scrollTop = pane.scrollHeight;

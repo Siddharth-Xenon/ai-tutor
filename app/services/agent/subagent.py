@@ -12,7 +12,7 @@ final-tool call when the spec has one), ``refused``, ``capped`` and
 """
 
 import asyncio
-import contextlib
+import logging
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
@@ -35,6 +35,8 @@ from app.services.agent.usage import RequestMetadata
 from app.utils.shield import finish_shielded
 
 __all__ = ["AgentRunStore", "SubagentRunner", "merge"]
+
+logger = logging.getLogger(__name__)
 
 
 class _RunSink:
@@ -72,7 +74,8 @@ class SubagentRunner:
 
         Raises ``ValueError`` for a spec that could pause (Subagents are one
         level deep). On cancellation or an early close the run is stored as
-        ``cancelled``; on any other exception, as ``failed``.
+        ``cancelled``; on any other exception, as ``failed`` (if that write
+        fails too, it is logged and the original exception is raised).
         ``span`` is the trace parent; by default the calling tool's span.
         """
         if spec.pause_tool is not None:
@@ -106,9 +109,11 @@ class SubagentRunner:
         except Exception:
             # Any other failure (a store write, a bug in a tool or the loop)
             # still ends the run. If recording that fails too, the original
-            # error is the one worth raising.
-            with contextlib.suppress(Exception):
+            # error is the one worth raising; the lost write is logged.
+            try:
                 await store.finish(run_id, "failed")
+            except Exception:
+                logger.exception("Could not mark agent run %s failed", run_id)
             raise
         if status == "completed" and spec.final_tool is not None and result is None:
             status = "failed"  # ended without a valid verdict

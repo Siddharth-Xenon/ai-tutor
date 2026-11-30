@@ -89,11 +89,8 @@ def _payload(event: TutorEvent) -> BaseModel:
         case ContextMessageEvent(text=text, run_id=run_id):
             return ContextMessagePayload(run_id=run_id, text=text)
         case QuizPendingEvent(tool_use_id=tool_use_id, quiz=quiz, run_id=run_id):
-            return QuizPendingPayload(
-                run_id=run_id,
-                tool_use_id=tool_use_id,
-                concept=quiz.get("concept"),
-                questions=quiz.get("questions"),
+            return QuizPendingPayload.model_validate(
+                {"run_id": run_id, "tool_use_id": tool_use_id, "quiz": quiz}
             )
 
 

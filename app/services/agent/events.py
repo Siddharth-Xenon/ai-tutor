@@ -41,6 +41,21 @@ class ToolResultEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class ServerToolEvent:
+    """A server tool the API ran (e.g. ``web_search``): its input and results.
+
+    ``results`` is a list of ``{url, title}`` for a search, or the error code.
+    """
+
+    id: str
+    tool: str
+    input: Any
+    results: Any
+    run_id: str | None = None
+    name: str = "server_tool"
+
+
+@dataclass(frozen=True, slots=True)
 class NoticeEvent:
     """Why a turn ended early: ``max_tokens``, ``refusal`` or ``tool_round_cap``."""
 
@@ -71,6 +86,7 @@ type RunEvent = (
     | ThinkingSummaryEvent
     | ToolCallEvent
     | ToolResultEvent
+    | ServerToolEvent
     | NoticeEvent
     | TurnEndEvent
     | ErrorEvent

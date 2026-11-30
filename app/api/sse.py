@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from app.schemas.events import (
     ErrorPayload,
     NoticePayload,
+    ServerToolPayload,
     TextDeltaPayload,
     ThinkingSummaryPayload,
     ToolCallPayload,
@@ -17,6 +18,7 @@ from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
     RunEvent,
+    ServerToolEvent,
     TextDeltaEvent,
     ThinkingSummaryEvent,
     ToolCallEvent,
@@ -41,6 +43,12 @@ def _payload(event: RunEvent) -> BaseModel:
                 tool_use_id=tool_use_id,
                 content=content,
                 is_error=is_error,
+            )
+        case ServerToolEvent(
+            id=id_, tool=tool, input=tool_input, results=results, run_id=run_id
+        ):
+            return ServerToolPayload(
+                run_id=run_id, id=id_, name=tool, input=tool_input, results=results
             )
         case NoticeEvent(kind=kind, message=message, run_id=run_id):
             return NoticePayload(run_id=run_id, kind=kind, message=message)

@@ -41,6 +41,8 @@ class ScriptedReply:
     error: Exception | None = None
     tool_calls: list[ToolCall] = field(default_factory=list[ToolCall])
     thinking: str = "Plan the reply."
+    blocks: list[ContentBlock] = field(default_factory=list[ContentBlock])
+    """Raw blocks after the text, e.g. ``server_tool_use`` and its result."""
 
 
 class ScriptedModelClient:
@@ -69,6 +71,7 @@ class ScriptedModelClient:
         ]
         if reply.text:
             content.append({"type": "text", "text": reply.text})
+        content.extend(reply.blocks)
         for call in reply.tool_calls:
             self._ids += 1
             content.append(

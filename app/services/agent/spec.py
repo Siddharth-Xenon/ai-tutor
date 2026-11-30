@@ -1,6 +1,7 @@
 """AgentSpec: everything that defines one agent (Specification object)."""
 
 from dataclasses import dataclass
+from typing import Any
 
 from app.services.agent.tool import ToolRegistry
 
@@ -14,3 +15,5 @@ class AgentSpec:
     max_tokens: int
     max_tool_rounds: int
     tools: ToolRegistry
+    server_tools: tuple[dict[str, Any], ...] = ()
+    """Server tool definitions (run by the API), sent after the client tools."""

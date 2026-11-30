@@ -4,6 +4,7 @@ The only module allowed to import ``app.clients`` (enforced by import-linter).
 Tests and demo mode call ``build_container`` with their own adapters.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from anthropic import AsyncAnthropic
@@ -13,8 +14,11 @@ from app.clients.pymupdf_extractor import PyMuPdfExtractor
 from app.core.config import Settings
 from app.core.database import Database
 from app.core.ports import Extractor, ModelClient
+from app.services.agent.tool import Tool, ToolRegistry
+from app.services.learning.explained import ExplainedRecorder
 from app.services.rag.ingestion import IngestionService
 from app.services.tutor.conversations import ConversationService
+from app.services.tutor.tools.mark_explained import MarkExplained
 from app.services.tutor.turn import TutorTurn
 
 
@@ -49,10 +53,16 @@ def build_container(
     *,
     model_client: ModelClient | None = None,
     extractor: Extractor | None = None,
+    extra_tools: Sequence[Tool] = (),
 ) -> Container:
+    """``extra_tools`` are registered beside the Tutor's own (tests use it to
+    probe the loop)."""
     database = Database(settings.database_url)
     model = model_client or build_model_client(settings)
     pdf = extractor or build_extractor()
+    tutor_tools = ToolRegistry(
+        [MarkExplained(ExplainedRecorder(database)), *extra_tools]
+    )
     return Container(
         settings=settings,
         database=database,
@@ -60,5 +70,5 @@ def build_container(
         extractor=pdf,
         ingestion=IngestionService(database, pdf, settings.upload_dir),
         conversations=ConversationService(database),
-        tutor_turn=TutorTurn(database, model, settings),
+        tutor_turn=TutorTurn(database, model, settings, tutor_tools),
     )

@@ -1,11 +1,38 @@
 """SSE event payloads. Every event carries a ``run_id`` (null for the Tutor)."""
 
+from typing import Any
+
 from pydantic import BaseModel
 
 
 class TextDeltaPayload(BaseModel):
     run_id: str | None
     text: str
+
+
+class ThinkingSummaryPayload(BaseModel):
+    run_id: str | None
+    text: str
+
+
+class ToolCallPayload(BaseModel):
+    run_id: str | None
+    id: str
+    name: str
+    input: Any
+
+
+class ToolResultPayload(BaseModel):
+    run_id: str | None
+    tool_use_id: str
+    content: Any
+    is_error: bool
+
+
+class NoticePayload(BaseModel):
+    run_id: str | None
+    kind: str
+    message: str
 
 
 class TurnEndPayload(BaseModel):

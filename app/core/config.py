@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     tutor_model: str = "deepseek-v4-pro"
     tutor_effort: str = "medium"
     tutor_max_tokens: int = Field(default=64_000, gt=0)
+    # Tool rounds per Tutor run; reaching it ends the turn with a notice.
+    tutor_max_tool_rounds: int = Field(default=15, gt=0)
 
     prices: dict[str, ModelPrice] = Field(default_factory=_default_prices)
 

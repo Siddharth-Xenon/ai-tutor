@@ -1,6 +1,7 @@
 """Run events, each tagged with a ``run_id`` (``None`` for the Tutor)."""
 
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -8,6 +9,45 @@ class TextDeltaEvent:
     text: str
     run_id: str | None = None
     name: str = "text_delta"
+
+
+@dataclass(frozen=True, slots=True)
+class ThinkingSummaryEvent:
+    """The summarized thinking of one response, sent once it is complete."""
+
+    text: str
+    run_id: str | None = None
+    name: str = "thinking_summary"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallEvent:
+    id: str
+    tool: str
+    input: Any
+    run_id: str | None = None
+    name: str = "tool_call"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResultEvent:
+    """``content`` is the tool's output, or a message safe to show on error."""
+
+    tool_use_id: str
+    content: Any
+    is_error: bool
+    run_id: str | None = None
+    name: str = "tool_result"
+
+
+@dataclass(frozen=True, slots=True)
+class NoticeEvent:
+    """Why a turn ended early: ``max_tokens``, ``refusal`` or ``tool_round_cap``."""
+
+    kind: str
+    message: str
+    run_id: str | None = None
+    name: str = "notice"
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,4 +66,12 @@ class ErrorEvent:
     name: str = "error"
 
 
-type RunEvent = TextDeltaEvent | TurnEndEvent | ErrorEvent
+type RunEvent = (
+    TextDeltaEvent
+    | ThinkingSummaryEvent
+    | ToolCallEvent
+    | ToolResultEvent
+    | NoticeEvent
+    | TurnEndEvent
+    | ErrorEvent
+)

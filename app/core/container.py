@@ -12,6 +12,7 @@ from langfuse import Langfuse
 from openai import AsyncOpenAI
 
 from app.clients.anthropic_model import AnthropicModelClient
+from app.clients.demo_library import DemoEmbedder, DemoVectorStore
 from app.clients.langfuse_tracer import LangfuseTracer
 from app.clients.openai_embedder import OpenAIEmbedder
 from app.clients.pinecone_store import PineconeVectorStore
@@ -136,6 +137,8 @@ def build_container(
     probe the loop). ``demo_mode``: the database is the recording; the replay
     ``ModelClient`` and recorded tool results stand in, so no key is needed
     and no model, embedder or vector store is called, and nothing is traced.
+    The embedder and vector store default to stand-ins that refuse every call
+    (``DemoReadOnlyError``), so demo mode never builds the real ones.
     ``tracer`` defaults to Langfuse when its keys are set."""
     database = Database(settings.database_url)
     demo = DemoService(database) if demo_mode else None
@@ -145,6 +148,11 @@ def build_container(
     if tracer is None:
         tracer = NOOP_TRACER if demo is not None else build_tracer(settings)
     pdf = extractor or build_extractor()
+    if demo is not None:
+        # Never the real index, even with keys exported: demo chunk ids
+        # would overwrite real vectors in the shared namespace.
+        vector_store = vector_store or DemoVectorStore()
+        embedder = embedder or DemoEmbedder()
     store = vector_store or build_vector_store(settings)
     vectorizer = embedder or build_embedder(settings)
     library = LibraryIndex(

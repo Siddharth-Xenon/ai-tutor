@@ -49,9 +49,9 @@ with a single `submit_grade` tool and a short grading prompt:
 | `{"type": "auto"}` | adaptive, effort `medium` | same (the model chose the tool unforced) |
 | `{"type": "tool", ...}` | off | `[thinking, tool_use]`: DeepSeek still thinks |
 
-Consequence: the Grader forces `submit_grade` (`GRADER_FORCE_TOOL=true`, the
+Consequence: the Grader forces `submit_grade` (`grader_force_tool=True` in config, the
 default) and the loop ends on its first valid call. Anthropic's API rejects a
-forced `tool_choice` with thinking on, so set `GRADER_FORCE_TOOL=false` when
+forced `tool_choice` with thinking on, so set `grader_force_tool` to False in `app/core/config.py` when
 pointing at Claude; the prompt still demands the call, and a run that ends
 without a valid one is a failed Grader (answer left ungraded).
 

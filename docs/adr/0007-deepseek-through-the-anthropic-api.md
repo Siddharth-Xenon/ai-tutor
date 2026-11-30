@@ -4,7 +4,7 @@ status: accepted
 
 # Run on DeepSeek through its Anthropic-compatible endpoint
 
-The Tutor's model is DeepSeek (`deepseek-v4-pro` by default), reached through DeepSeek's Anthropic-compatible Messages endpoint (`https://api.deepseek.com/anthropic`) with the official Anthropic SDK. There is no DeepSeek-specific client: the one `ModelClient` adapter (`app/clients/anthropic_model.py`) speaks the Anthropic Messages format, and `MODEL_BASE_URL`, `ANTHROPIC_API_KEY` and `TUTOR_MODEL` pick the provider. Going back to Claude means setting `MODEL_BASE_URL=https://api.anthropic.com` and a Claude `TUTOR_MODEL`, with no code change.
+The Tutor's model is DeepSeek (`deepseek-v4-pro` by default), reached through DeepSeek's Anthropic-compatible Messages endpoint (`https://api.deepseek.com/anthropic`) with the official Anthropic SDK. There is no DeepSeek-specific client: the one `ModelClient` adapter (`app/clients/anthropic_model.py`) speaks the Anthropic Messages format, and `model_base_url` and `tutor_model` in `app/core/config.py`, plus the `ANTHROPIC_API_KEY` credential in `.env`, pick the provider. Going back to Claude means changing those two config defaults to `https://api.anthropic.com` and a Claude model, and putting a Claude key in `.env`; no adapter code changes. (Only credentials are read from the environment.)
 
 We chose this over a second adapter on DeepSeek's OpenAI-format endpoint because the Anthropic format keeps ADR-0002 intact. Messages are still stored as Anthropic-shaped content blocks (`text`, `thinking`, `tool_use`, `tool_result`), and they replay unchanged on either provider's format.
 

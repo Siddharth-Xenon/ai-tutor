@@ -1,13 +1,45 @@
-"""Application settings, read from the environment and a gitignored ``.env``.
+"""Application settings.
 
-Every name here is listed (names only) in ``.env.example``. Nested values such
-as ``PRICES`` are given as JSON.
+Only credentials come from the environment or the gitignored ``.env`` (listed,
+names only, in ``.env.example``). Every other setting is configuration and lives
+here as a code default; change it in this file, or pass it to ``Settings(...)``
+(tests and demo mode do). An environment variable for a non-credential name is
+ignored, so a stale ``.env`` line cannot silently change behaviour.
 """
 
 from functools import lru_cache
+from typing import Any
 
 from pydantic import BaseModel, Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic.fields import FieldInfo
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+# The only settings read from the environment / .env.
+CREDENTIALS: frozenset[str] = frozenset(
+    {"anthropic_api_key", "openai_api_key", "pinecone_api_key"}
+)
+
+
+class _CredentialsOnly(PydanticBaseSettingsSource):
+    """Wraps an env or dotenv source and drops every non-credential value."""
+
+    def __init__(
+        self, settings_cls: type[BaseSettings], inner: PydanticBaseSettingsSource
+    ) -> None:
+        super().__init__(settings_cls)
+        self._inner = inner
+
+    def get_field_value(
+        self, field: FieldInfo, field_name: str
+    ) -> tuple[Any, str, bool]:
+        return self._inner.get_field_value(field, field_name)
+
+    def __call__(self) -> dict[str, Any]:
+        return {k: v for k, v in self._inner().items() if k in CREDENTIALS}
 
 
 class ModelPrice(BaseModel):
@@ -54,7 +86,7 @@ class Settings(BaseSettings):
 
     # The model is reached through the Anthropic SDK. The base URL picks the
     # provider: DeepSeek's Anthropic-compatible endpoint by default (ADR-0007);
-    # set it to https://api.anthropic.com to call Claude directly. Named
+    # change it here to https://api.anthropic.com to call Claude directly. Named
     # MODEL_BASE_URL, not ANTHROPIC_BASE_URL, because Claude tooling exports
     # that one and it would silently send the DeepSeek key to Anthropic.
     anthropic_api_key: SecretStr | None = None
@@ -89,7 +121,7 @@ class Settings(BaseSettings):
     grader_max_tokens: int = Field(default=16_000, gt=0)
     # Force the submit_grade tool. DeepSeek honours a forced tool with thinking
     # on (spike 05); Claude rejects forced tool_choice with thinking, so set
-    # this false when MODEL_BASE_URL points at Anthropic.
+    # this false when model_base_url points at Anthropic.
     grader_force_tool: bool = True
     # The Researcher Subagent, started by the Tutor's research tool.
     researcher_model: str = "deepseek-v4-pro"
@@ -100,6 +132,22 @@ class Settings(BaseSettings):
     context_max_concepts: int = Field(default=50, gt=0)
 
     prices: dict[str, ModelPrice] = Field(default_factory=_default_prices)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Constructor kwargs win; env and .env supply credentials only."""
+        return (
+            init_settings,
+            _CredentialsOnly(settings_cls, env_settings),
+            _CredentialsOnly(settings_cls, dotenv_settings),
+        )
 
 
 @lru_cache

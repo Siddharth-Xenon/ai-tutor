@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.services.learning.mastery import MasteryState, apply_event
+from app.services.learning.mastery import MasteryEvent, MasteryState, apply_event
 
 
 @pytest.mark.parametrize(
@@ -25,6 +25,6 @@ from app.services.learning.mastery import MasteryState, apply_event
     ],
 )
 def test_mastery_moves_only_as_the_table_says(
-    mastery: str, streak: int, event: str, expected: tuple[str, int]
+    mastery: str, streak: int, event: MasteryEvent, expected: tuple[str, int]
 ) -> None:
     assert apply_event(MasteryState(mastery, streak), event) == MasteryState(*expected)

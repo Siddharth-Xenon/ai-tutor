@@ -244,7 +244,7 @@ async def test_a_crash_during_grading_leaves_the_quiz_pending(
     async def crash(*_: Any, **__: Any) -> str:
         raise RuntimeError("disk on fire")
 
-    monkeypatch.setattr("app.services.tutor.quiz.record_answer", crash)
+    monkeypatch.setattr("app.services.learning.quiz.record_answer", crash)
     # The app answers 500; the test transport re-raises the crash.
     with pytest.raises(RuntimeError, match="disk on fire"):
         await answer(

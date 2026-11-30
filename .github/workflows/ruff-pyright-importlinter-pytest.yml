@@ -1,0 +1,68 @@
+# The same gates as the local Claude Code hooks (.claude/hooks/), enforced on
+# every pull request: ruff (format + lint), pyright in strict mode,
+# import-linter (the layer rules in docs/project-structure.md) and pytest.
+#
+# Each tool is its own step, and every step runs even if an earlier tool failed
+# (but not if the install failed), so one run reports all broken gates at once.
+#
+# Tests run against the fakes in tests/fakes/. No API keys are set here, so the
+# contract suites for the real clients (Anthropic, OpenAI, Pinecone) skip.
+
+name: ruff + pyright strict + import-linter + pytest
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: ruff, pyright, import-linter, pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      # A real .venv, as on a dev machine: pyproject.toml points pyright at it.
+      - name: Install dependencies into .venv
+        id: install
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements-dev.txt
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: ruff format --check
+        run: ruff format --check .
+
+      - name: ruff check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: ruff check --output-format=github .
+
+      - name: pyright (strict)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pyright
+
+      - name: import-linter (layer rules)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: lint-imports --no-cache
+
+      - name: pytest
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pytest -q

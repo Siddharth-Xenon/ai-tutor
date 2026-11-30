@@ -1,0 +1,57 @@
+"""``create_app()``: exception handlers, the API router and the static UI."""
+
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from app.api.v1.router import api_router
+from app.core.config import Settings, get_settings
+from app.core.container import Container, build_container
+from app.core.exception_handlers import register_exception_handlers
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+async def prepare(container: Container) -> None:
+    """Startup work: create missing tables, then fail Sources a restart cut off."""
+    await container.database.create_all()
+    await container.ingestion.fail_interrupted()
+
+
+def create_app(container: Container | None = None) -> FastAPI:
+    """Build the app around a container; production builds its own."""
+    resolved = container or build_container(get_settings())
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        await prepare(resolved)
+        yield
+        await resolved.database.dispose()
+        # Flushes buffered spans; blocking network I/O, so off the loop.
+        await asyncio.to_thread(resolved.tracer.shutdown)
+
+    app = FastAPI(title="AI Tutor", version="0.1.0", lifespan=lifespan)
+    app.state.container = resolved
+    register_exception_handlers(app)
+    app.include_router(api_router)
+    # Mounted last so /api routes win; html=True serves index.html at "/".
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    return app
+
+
+DEMO_DATABASE = Path("data/demo.db")
+
+
+def create_demo_app() -> FastAPI:
+    """Demo mode on the copy of the fixture database ``python -m app demo``
+    made; no key is read or needed."""
+    settings = Settings(
+        _env_file=None,  # pyright: ignore[reportCallIssue]
+        database_url=f"sqlite+aiosqlite:///{DEMO_DATABASE.as_posix()}",
+        upload_dir="data/demo-uploads",
+    )
+    return create_app(build_container(settings, demo_mode=True))

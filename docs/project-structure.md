@@ -19,7 +19,7 @@ ai_tutor/
 │   │   ├── config.py              # Pydantic-Settings: keys, models, efforts, caps, retrieval switches, prices
 │   │   ├── database.py            # Async engine (aiosqlite), session factory, FTS5 setup, Unit of Work
 │   │   ├── exceptions.py          # AppError hierarchy (e.g. QuizPending → 409) and the global handlers
-│   │   ├── ports.py               # The five ports: ModelClient, Embedder, VectorStore, Reranker, Extractor
+│   │   ├── ports.py               # The six ports: ModelClient, Embedder, VectorStore, Reranker, Extractor, Tracer
 │   │   └── container.py           # The one factory: wires clients, repositories and services
 │   │
 │   ├── models/                    # SQLAlchemy ORM entities, one file per table group
@@ -50,6 +50,7 @@ ai_tutor/
 │   │   │   ├── subagent.py        # Runs an AgentSpec as a child run; agent-as-tool wrapper
 │   │   │   ├── recovery.py        # Tail repair
 │   │   │   ├── events.py          # Run events tagged with run_id (Observer)
+│   │   │   ├── tracing.py         # No-op tracer, current_span, run summaries for spans (ADR-0008)
 │   │   │   └── usage.py           # Usage, timings, cost from the price table
 │   │   │
 │   │   ├── tutor/                 # The Tutor and the Researcher, built on services/agent
@@ -78,6 +79,7 @@ ai_tutor/
 │   │   ├── replay_model.py        # ModelClient for demo mode
 │   │   ├── openai_embedder.py     # Embedder
 │   │   ├── pinecone_store.py      # VectorStore
+│   │   ├── langfuse_tracer.py     # Tracer (ADR-0008)
 │   │   ├── pinecone_reranker.py   # Reranker
 │   │   └── pymupdf_extractor.py   # Extractor
 │   │

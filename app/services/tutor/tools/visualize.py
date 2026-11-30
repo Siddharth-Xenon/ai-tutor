@@ -17,7 +17,12 @@ from app.services.agent.events import SubagentEndEvent
 from app.services.agent.spec import AgentSpec
 from app.services.agent.subagent import SubagentRunner
 from app.services.agent.tool import BlockResult, ToolError
-from app.services.tutor.visuals import SUBMIT_VISUAL, SubmitVisualInput, Visual
+from app.services.tutor.visuals import (
+    SUBMIT_VISUAL,
+    VISUALIZE,
+    SubmitVisualInput,
+    Visual,
+)
 
 VISUALIZE_FAILED = (
     "The Visualizer could not finish ({status}). Continue without a Visual."
@@ -67,7 +72,7 @@ class SubmitVisual:
 
 
 class Visualize:
-    name = "visualize"
+    name = VISUALIZE
     # Traced as the Visualizer's own agent observation, not a tool span.
     trace_kind: ClassVar[SpanKind | None] = None
     description = (

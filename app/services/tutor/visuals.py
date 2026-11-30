@@ -17,6 +17,9 @@ from pydantic import BaseModel, Field, ValidationError
 VISUALIZER = "visualizer"
 """The Visualizer's AgentSpec name, stored as ``agent_runs.agent``."""
 
+VISUALIZE = "visualize"
+"""The Tutor's tool that starts a Visualizer; at most one call per reply."""
+
 SUBMIT_VISUAL = "submit_visual"
 """The Visualizer's final tool: its valid input is the Visual."""
 

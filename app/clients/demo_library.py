@@ -47,3 +47,6 @@ class DemoVectorStore:
 
     async def delete(self, namespace: str, ids: Sequence[str]) -> None:
         _refuse()
+
+    async def close(self) -> None:
+        """Nothing is open; shutdown must not fail in demo mode."""

@@ -53,6 +53,8 @@ class Container:
     tutor_turn: TutorTurn
     tracer: Tracer
     """Shut down with the app so buffered spans are exported."""
+    vector_store: VectorStore
+    """Closed with the app so its connections are released."""
     demo: DemoService | None = None
     """Set in demo mode only."""
 
@@ -188,5 +190,6 @@ def build_container(
         conversations=ConversationService(database),
         tutor_turn=TutorTurn(database, model, settings, tutor_tools, tracer),
         tracer=tracer,
+        vector_store=store,
         demo=demo,
     )

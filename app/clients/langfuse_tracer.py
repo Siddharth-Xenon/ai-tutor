@@ -170,4 +170,7 @@ class LangfuseTracer:
         return LangfuseSpan(observation, attributes)
 
     def shutdown(self) -> None:
-        self._client.shutdown()
+        try:
+            self._client.shutdown()
+        except Exception:
+            logger.exception("Could not flush traces on shutdown")

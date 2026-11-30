@@ -129,6 +129,10 @@ class VectorStore(Protocol):
 
     async def delete(self, namespace: str, ids: Sequence[str]) -> None: ...
 
+    async def close(self) -> None:
+        """Release open connections; the app's shutdown calls it once."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class RankedDocument:

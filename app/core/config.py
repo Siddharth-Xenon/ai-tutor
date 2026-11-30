@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # Anthropic's server-side refusal fallback. DeepSeek does not support it.
     refusal_fallback: bool = False
     database_url: str = "sqlite+aiosqlite:///data/tutor.db"
+    # Uploaded PDFs, stored as <sha256>.pdf.
+    upload_dir: str = "data/uploads"
+    upload_max_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
 
     tutor_model: str = "deepseek-v4-pro"
     tutor_effort: str = "medium"

@@ -7,7 +7,8 @@ Stop reasons:
   in one user-role message, failures marked ``is_error``.
 - ``max_tokens`` and ``refusal``: end with a notice; no tool in that response
   runs (tail repair answers them on the next run).
-- ``pause_turn`` is not handled yet; it ends the turn like ``end_turn``.
+- ``pause_turn``: a server tool paused the turn; send again with no extra
+  message and the reply continues.
 
 Reaching the spec's tool-round cap ends the turn with a notice once that
 round's results are stored.
@@ -31,6 +32,7 @@ from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
     RunEvent,
+    ServerToolEvent,
     TextDeltaEvent,
     ThinkingSummaryEvent,
     ToolCallEvent,
@@ -87,8 +89,12 @@ class AgentLoop:
             for block in response.content:
                 if block["type"] == "thinking" and block.get("thinking"):
                     yield ThinkingSummaryEvent(block["thinking"])
+            for server_event in _server_tool_events(response.content):
+                yield server_event
 
             stop = response.stop_reason
+            if stop == "pause_turn":
+                continue  # the paused response is the last message; resend it
             if stop in ("max_tokens", "refusal"):
                 yield NoticeEvent(stop, NOTICES[stop])
                 yield TurnEndEvent(stop)
@@ -125,7 +131,7 @@ class AgentLoop:
             system=spec.system,
             messages=list(messages),
             max_tokens=spec.max_tokens,
-            tools=spec.tools.definitions(),
+            tools=[*spec.tools.definitions(), *spec.server_tools],
         )
         started = time.perf_counter()
         first_token: float | None = None
@@ -158,6 +164,33 @@ class AgentLoop:
         )
         await sink.assistant(response.content, metadata)
         yield response
+
+
+def _server_tool_events(content: list[ContentBlock]) -> list[ServerToolEvent]:
+    """Pair each ``server_tool_use`` with its result block, for the Trace."""
+    results: dict[str, object] = {
+        b["tool_use_id"]: b.get("content")
+        for b in content
+        if b["type"].endswith("_tool_result") and "tool_use_id" in b
+    }
+    return [
+        ServerToolEvent(
+            b["id"], b["name"], b.get("input"), _summarize(results.get(b["id"]))
+        )
+        for b in content
+        if b["type"] == "server_tool_use"
+    ]
+
+
+def _summarize(content: object) -> object:
+    """Search hits as ``{url, title}``; an error result as its code."""
+    if isinstance(content, list):
+        hits: list[ContentBlock] = [h for h in content if isinstance(h, dict)]  # pyright: ignore[reportUnknownVariableType]
+        return [{"url": h.get("url"), "title": h.get("title")} for h in hits]
+    if isinstance(content, dict):
+        error: ContentBlock = content  # pyright: ignore[reportUnknownVariableType]
+        return error.get("error_code")
+    return content
 
 
 def _ms(start: float, end: float) -> int:

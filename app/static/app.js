@@ -10,6 +10,17 @@ const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(text));
 const visibleText = (blocks) =>
   blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
 
+// Web citations: each cited text block gets numbered chips linking its pages.
+const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+function citedText(blocks) {
+  return blocks.filter((b) => b.type === "text").map((b) => {
+    const urls = (b.citations ?? []).filter((c) => c.url);
+    const chips = urls.map((c) =>
+      ` <a class="citation" href="${escapeHtml(c.url)}" title="${escapeHtml(c.title ?? c.url)}" target="_blank" rel="noopener">[${escapeHtml(new URL(c.url).hostname)}]</a>`);
+    return b.text + chips.join("");
+  }).join("");
+}
+
 function addMessage(role, text) {
   const el = document.createElement("div");
   el.className = `message ${role}`;
@@ -35,7 +46,12 @@ function traceLine(item) {
   const li = document.createElement("li");
   if (item.kind === "thinking") li.textContent = `Thinking: ${item.text}`;
   else if (item.kind === "tool_call") li.textContent = `Call ${item.name} ${short(item.input)}`;
-  else if (item.kind === "tool_result") {
+  else if (item.kind === "server_tool") {
+    const hits = Array.isArray(item.results)
+      ? item.results.map((r) => `${r.title} <${r.url}>`).join("; ")
+      : `Error: ${short(item.results)}`;
+    li.textContent = `Web search ${short(item.input?.query ?? item.input)}: ${hits}`;
+  } else if (item.kind === "tool_result") {
     li.textContent = `${item.is_error ? "Error" : "Result"}: ${short(item.content)}`;
     li.classList.toggle("is-error", item.is_error);
   } else if (item.kind === "notice") li.textContent = `Notice: ${NOTICES[item.notice] ?? item.notice}`;
@@ -86,12 +102,17 @@ function renderStored(messages) {
       steps.push(messages[i++]);
     }
     if (!steps.length) continue;
-    const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => visibleText(s.content)).join(""));
+    const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => citedText(s.content)).join(""));
     const trace = createTrace(reply);
     for (const s of steps) {
       for (const b of s.content) {
         if (b.type === "thinking" && b.thinking) trace.add({ kind: "thinking", text: b.thinking });
-        else if (b.type === "tool_use") trace.add({ kind: "tool_call", name: b.name, input: b.input });
+        else if (b.type === "server_tool_use") {
+          const result = s.content.find((r) => r.tool_use_id === b.id && r.type.endsWith("_tool_result"));
+          const content = result?.content;
+          const results = Array.isArray(content) ? content.map((h) => ({ url: h.url, title: h.title })) : content?.error_code;
+          trace.add({ kind: "server_tool", input: b.input, results });
+        } else if (b.type === "tool_use") trace.add({ kind: "tool_call", name: b.name, input: b.input });
         else if (b.type === "tool_result") trace.add({ kind: "tool_result", content: resultContent(b), is_error: !!b.is_error });
       }
       const stop = s.request?.stop_reason;
@@ -158,6 +179,7 @@ form.addEventListener("submit", async (e) => {
   addMessage("user", text);
   const reply = addMessage("assistant", "");
   let replyText = "";
+  let cited = false;
   const trace = createTrace(reply);
   try {
     const response = await fetch(`${api}/${currentId}/messages`, {
@@ -175,12 +197,16 @@ form.addEventListener("submit", async (e) => {
         trace.add({ kind: "thinking", text: event.data.text });
       } else if (event.name === "tool_call") {
         trace.add({ kind: "tool_call", name: event.data.name, input: event.data.input });
+      } else if (event.name === "server_tool") {
+        trace.add({ kind: "server_tool", input: event.data.input, results: event.data.results });
       } else if (event.name === "tool_result") {
         trace.add({ kind: "tool_result", content: event.data.content, is_error: event.data.is_error });
       } else if (event.name === "notice") {
         trace.add({ kind: "notice", notice: event.data.kind });
       } else if (event.name === "error") {
         addMessage("error", event.data.message);
+      } else if (event.name === "turn_end") {
+        cited = true;
       }
     }
   } catch (err) {
@@ -188,7 +214,9 @@ form.addEventListener("submit", async (e) => {
   } finally {
     trace.finish();
     form.querySelector("button").disabled = false;
-    await loadList();
+    // Citations live only in the stored blocks: re-render the finished turn.
+    if (cited) await openConversation(currentId);
+    else await loadList();
   }
 });
 
@@ -197,3 +225,42 @@ input.addEventListener("keydown", (e) => {
 });
 document.getElementById("new-conversation").onclick = newConversation;
 loadList();
+
+// Library: upload PDFs and poll their status while any is still processing.
+const sourcesApi = "/api/v1/sources";
+const sourceList = document.getElementById("source-list");
+let pollTimer = null;
+
+function sourceLine(s) {
+  const li = document.createElement("li");
+  li.className = `source ${s.status}`;
+  const name = document.createElement("span");
+  name.className = "name";
+  name.textContent = s.filename;
+  const meta = document.createElement("span");
+  meta.className = "meta";
+  const pages = s.page_count == null ? "" : ` - ${s.page_count} p.`;
+  const skipped = s.skipped_pages.length ? ` - ${s.skipped_pages.length} image-only skipped` : "";
+  meta.textContent = s.status === "failed" ? `failed: ${s.error}` : `${s.status}${pages}${skipped}`;
+  li.append(name, meta);
+  return li;
+}
+
+async function loadSources() {
+  const sources = await (await fetch(sourcesApi)).json();
+  sourceList.replaceChildren(...sources.map(sourceLine));
+  clearTimeout(pollTimer);
+  if (sources.some((s) => s.status === "processing")) pollTimer = setTimeout(loadSources, 1500);
+}
+
+document.getElementById("upload").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const body = new FormData();
+  body.append("file", file);
+  const response = await fetch(sourcesApi, { method: "POST", body });
+  if (!response.ok) alert((await response.json()).error?.message ?? "Upload failed.");
+  loadSources();
+});
+loadSources();

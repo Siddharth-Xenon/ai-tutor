@@ -24,3 +24,33 @@ class ConversationNotFoundError(NotFoundError):
 
     def __init__(self, conversation_id: str) -> None:
         super().__init__(f"Conversation {conversation_id!r} does not exist.")
+
+
+class ExtractionError(AppError):
+    """A file could not be read. Ingestion records ``message`` on the Source."""
+
+    status_code = 422
+    code = "extraction_failed"
+
+
+class SourceNotFoundError(NotFoundError):
+    code = "source_not_found"
+
+    def __init__(self, source_id: str) -> None:
+        super().__init__(f"Source {source_id!r} does not exist.")
+
+
+class NotAPdfError(AppError):
+    status_code = 415
+    code = "not_a_pdf"
+
+    def __init__(self, filename: str) -> None:
+        super().__init__(f"{filename!r} is not a PDF.")
+
+
+class UploadTooLargeError(AppError):
+    status_code = 413
+    code = "upload_too_large"
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"Uploads are limited to {limit} bytes.")

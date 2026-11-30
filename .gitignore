@@ -1,0 +1,50 @@
+# Secrets (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+
+# Local data: database and uploaded PDFs
+data/*
+!data/.gitkeep
+
+# SQLite files anywhere else (incl. WAL/SHM sidecars)
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# Per-run eval output (summaries go in evals/results/)
+evals/runs/*
+!evals/runs/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+
+# Test coverage
+.coverage
+.coverage.*
+htmlcov/
+
+# Claude Code: personal settings and worktrees stay local
+# (.claude/agents, .claude/skills and .scratch/ specs are tracked)
+.claude/settings.local.json
+.claude/worktrees/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+.scratch
+.import_linter_cache

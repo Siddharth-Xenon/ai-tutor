@@ -29,6 +29,7 @@ from app.repositories.agent_runs import AgentRunRepository
 from app.repositories.concepts import ConceptRepository
 from app.repositories.conversations import ConversationRepository
 from app.repositories.quizzes import PendingQuizRepository
+from app.repositories.sources import SourceRepository
 from app.services.agent.events import (
     PausedEvent,
     SubagentEndEvent,
@@ -240,7 +241,10 @@ class TutorTurn:
         concepts = await ConceptRepository(session).most_recently_touched(
             self._context_max_concepts
         )
-        snapshot = context_snapshot((c.display_name, c.mastery) for c in concepts)
+        sources = await SourceRepository(session).ready_filenames()
+        snapshot = context_snapshot(
+            ((c.display_name, c.mastery) for c in concepts), sources
+        )
         if snapshot is None:
             return
         last = await repository.last_message_with_role(conversation_id, CONTEXT_ROLE)

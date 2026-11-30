@@ -73,6 +73,28 @@ class SourceRepository:
         )
         return result.scalars().all()
 
+    async def ready_chunks_by_ids(
+        self, chunk_ids: Sequence[int]
+    ) -> dict[int, tuple[Chunk, str]]:
+        """Those ``chunk_ids`` whose Source is ``ready``, with its filename."""
+        if not chunk_ids:
+            return {}
+        result = await self._session.execute(
+            select(Chunk, Source.filename)
+            .join(Source, Source.id == Chunk.source_id)
+            .where(Source.status == "ready", Chunk.id.in_(chunk_ids))
+        )
+        return {row[0].id: (row[0], row[1]) for row in result.all()}
+
+    async def ready_filenames(self) -> list[str]:
+        """Filenames of every ``ready`` Source, oldest first."""
+        result = await self._session.execute(
+            select(Source.filename)
+            .where(Source.status == "ready")
+            .order_by(Source.created_at, Source.id)
+        )
+        return list(result.scalars().all())
+
     async def fail_all_processing(self, reason: str) -> None:
         """Mark every ``processing`` Source ``failed``."""
         await self._session.execute(

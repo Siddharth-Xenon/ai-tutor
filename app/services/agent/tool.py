@@ -23,13 +23,23 @@ TOOL_FAILED = "The tool failed. Do not retry it with the same input."
 
 
 class Tool(Protocol):
-    """One client tool. ``run`` returns a JSON-serializable value."""
+    """One client tool. ``run`` returns a JSON-serializable value or a
+    ``BlockResult``."""
 
     name: str
     description: str
     input_model: ClassVar[type[BaseModel]]
 
     async def run(self, tool_input: Any) -> Any: ...
+
+
+@dataclass(frozen=True, slots=True)
+class BlockResult:
+    """A tool result given as content blocks (e.g. ``search_result``) instead
+    of JSON. ``trace`` is what the Trace shows for it."""
+
+    blocks: list[ContentBlock]
+    trace: Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +101,16 @@ class ToolRegistry:
         except Exception:
             logger.exception("Tool %s failed", tool.name)
             return _error(tool_use_id, TOOL_FAILED)
+        if isinstance(result, BlockResult):
+            return ToolOutcome(
+                block={
+                    "type": "tool_result",
+                    "tool_use_id": tool_use_id,
+                    "content": result.blocks,
+                },
+                content=result.trace,
+                is_error=False,
+            )
         return ToolOutcome(
             block={
                 "type": "tool_result",

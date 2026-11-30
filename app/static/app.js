@@ -17,7 +17,13 @@ function citedText(blocks) {
     const urls = (b.citations ?? []).filter((c) => c.url);
     const chips = urls.map((c) =>
       ` <a class="citation" href="${escapeHtml(c.url)}" title="${escapeHtml(c.title ?? c.url)}" target="_blank" rel="noopener">[${escapeHtml(new URL(c.url).hostname)}]</a>`);
-    return b.text + chips.join("");
+    // Source citations (search_result_location): one chip per distinct page.
+    const pages = [...new Set((b.citations ?? []).filter((c) => !c.url && c.source).map((c) => c.source))];
+    const sourceChips = pages.map((source) => {
+      const cited = (b.citations ?? []).find((c) => c.source === source);
+      return ` <span class="citation" title="${escapeHtml(cited?.cited_text ?? cited?.title ?? source)}">[${escapeHtml(source)}]</span>`;
+    });
+    return b.text + chips.join("") + sourceChips.join("");
   }).join("");
 }
 
@@ -52,6 +58,8 @@ function traceLine(item) {
       ? item.results.map((r) => `${r.title} <${r.url}>`).join("; ")
       : `Error: ${short(item.results)}`;
     li.textContent = `Web search ${short(item.input?.query ?? item.input)}: ${hits}`;
+  } else if (item.kind === "tool_result" && Array.isArray(item.content) && item.content[0]?.source) {
+    li.textContent = `Retrieved: ${item.content.map((h) => `${h.source} (${h.title}): ${h.text.slice(0, 160)}`).join(" | ")}`;
   } else if (item.kind === "tool_result") {
     li.textContent = `${item.is_error ? "Error" : "Result"}: ${short(item.content)}`;
     li.classList.toggle("is-error", item.is_error);
@@ -135,6 +143,9 @@ function createTrace(afterEl) {
 }
 
 function resultContent(block) {
+  // search_sources results: show each retrieved chunk as the live Trace does.
+  const hits = (block.content ?? []).filter((b) => b.type === "search_result");
+  if (hits.length) return hits.map((h) => ({ source: h.source, title: h.title, text: h.content?.[0]?.text ?? "" }));
   const text = (block.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join("");
   if (block.is_error) return text;
   try { return JSON.parse(text); } catch { return text; }

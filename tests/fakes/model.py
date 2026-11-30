@@ -1,6 +1,7 @@
 """Scripted fake ``ModelClient``: streams pre-set responses in order."""
 
 import asyncio
+import threading
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -44,6 +45,9 @@ class ScriptedReply:
     thinking: str = "Plan the reply."
     hold: asyncio.Event | None = None
     """When set: stream the first chunk, set this event, then never finish."""
+    release: threading.Event | None = None
+    """When set: stream the text, then wait for another thread (a browser
+    test) to set this before finishing the response."""
     blocks: list[ContentBlock] = field(default_factory=list[ContentBlock])
     """Raw blocks after the text, e.g. ``server_tool_use`` and its result."""
 
@@ -72,6 +76,10 @@ class ScriptedModelClient:
             if reply.hold is not None:
                 reply.hold.set()
                 await asyncio.Event().wait()
+        if reply.release is not None:
+            # Set from another thread, so an asyncio.Event can't carry it.
+            while not reply.release.is_set():  # noqa: ASYNC110
+                await asyncio.sleep(0.02)
         content: list[ContentBlock] = [
             {"type": "thinking", "thinking": reply.thinking, "signature": "x"},
         ]

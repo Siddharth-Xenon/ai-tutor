@@ -1,10 +1,24 @@
 // Bare UI: Conversation sidebar + streaming chat pane. No build step.
 const api = "/api/v1/conversations";
 const list = document.getElementById("conversation-list");
-const pane = document.getElementById("messages");
+const scroller = document.getElementById("messages");
 const form = document.getElementById("composer");
 const input = document.getElementById("input");
 let currentId = null;
+
+// Each Conversation on screen gets its own thread element. A reply that is
+// still streaming keeps writing into its Conversation's thread while another
+// Conversation is shown, and that thread comes back when the User returns.
+function newThread() {
+  const thread = document.createElement("div");
+  thread.className = "thread";
+  scroller.replaceChildren(thread);
+  return thread;
+}
+let pane = newThread();
+function scrollDown(el) {
+  if (el.isConnected) scroller.scrollTop = scroller.scrollHeight;
+}
 
 const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(text));
 const visibleText = (blocks) =>
@@ -27,13 +41,13 @@ function citedText(blocks) {
   }).join("");
 }
 
-function addMessage(role, text) {
+function addMessage(role, text, thread = pane) {
   const el = document.createElement("div");
   el.className = `message ${role}`;
   if (role === "assistant") el.innerHTML = renderMarkdown(text);
   else el.textContent = text;
-  pane.appendChild(el);
-  pane.scrollTop = pane.scrollHeight;
+  thread.appendChild(el);
+  scrollDown(el);
   return el;
 }
 
@@ -128,7 +142,7 @@ function addReply() {
     card(visual) {
       el.append(visualCard(visual));
       segment = null;
-      pane.scrollTop = pane.scrollHeight;
+      scrollDown(el);
     },
   };
 }
@@ -387,10 +401,22 @@ async function loadList() {
 
 async function openConversation(id) {
   currentId = id;
+  const live = streams.get(id);
+  if (live) {
+    // Still streaming: show its thread as the stream left it.
+    pane = live.thread;
+    scroller.replaceChildren(pane);
+    syncControls();
+    scrollDown(pane);
+    await loadList();
+    return;
+  }
   const conversation = await (await fetch(`${api}/${id}`)).json();
-  pane.replaceChildren();
+  if (currentId !== id) return;  // the User opened another one meanwhile
+  pane = newThread();
   renderStored(conversation.messages, conversation.agent_runs, conversation.visuals);
   showQuiz(conversation.pending_quiz);
+  syncControls();
   prefillMessage();
   await loadList();
 }
@@ -495,7 +521,7 @@ function showQuiz(pending) {
   skip.onclick = () => resolve({ skipped: true }, null);
   card.append(submit, skip);
   pane.append(card);
-  pane.scrollTop = pane.scrollHeight;
+  scrollDown(card);
 }
 
 async function newConversation() {
@@ -530,8 +556,15 @@ async function* readEvents(response) {
 // server would refuse the retry the same way.
 const sendButton = document.getElementById("send");
 const stopButton = document.getElementById("stop");
-let controller = null;
-stopButton.onclick = () => controller?.abort();
+// Conversation id -> its reply still streaming: { controller, thread }. Each
+// Conversation streams on its own; Stop and Send follow the one on screen.
+const streams = new Map();
+stopButton.onclick = () => streams.get(currentId)?.controller.abort();
+function syncControls() {
+  const streaming = streams.has(currentId);
+  stopButton.hidden = !streaming;
+  sendButton.disabled = quizLocked || streaming;
+}
 
 function showRetry(afterEl) {
   const button = document.createElement("button");
@@ -543,9 +576,11 @@ function showRetry(afterEl) {
 }
 
 async function streamReply(url, body) {
-  sendButton.disabled = true;
-  stopButton.hidden = false;
-  controller = new AbortController();
+  const id = currentId;
+  const thread = pane;  // stays this Conversation's, whichever is shown
+  const controller = new AbortController();
+  streams.set(id, { controller, thread });
+  syncControls();
   const reply = addReply();
   let replyText = "";  // the current text segment's
   const toolNames = new Map();  // Tutor tool_use id -> tool name
@@ -585,7 +620,7 @@ async function streamReply(url, body) {
       } else if (event.name === "text_delta") {
         replyText += event.data.text;
         reply.text(replyText);
-        pane.scrollTop = pane.scrollHeight;
+        scrollDown(reply.el);
       } else if (event.name === "thinking_summary") {
         trace.add({ kind: "thinking", text: event.data.text });
       } else if (event.name === "tool_call") {
@@ -606,7 +641,7 @@ async function streamReply(url, body) {
       } else if (event.name === "notice") {
         trace.add({ kind: "notice", notice: event.data.kind });
       } else if (event.name === "error") {
-        failed = addMessage("error", event.data.message);
+        failed = addMessage("error", event.data.message, thread);
       } else if (event.name === "turn_end" || event.name === "quiz_pending") {
         cited = true;  // the re-render below shows the Quiz card and locks the chat
       }
@@ -614,25 +649,27 @@ async function streamReply(url, body) {
   } catch (err) {
     if (err.name === "AbortError") trace.add({ kind: "notice", notice: "stopped" });
     else {
-      const shown = addMessage("error", err.message);
+      const shown = addMessage("error", err.message, thread);
       if (!(err.status < 500)) failed = shown;  // no status: the network failed
     }
   } finally {
     trace.finish();
     if (failed) showRetry(failed);
-    controller = null;
-    stopButton.hidden = true;
-    sendButton.disabled = quizLocked;
-    // Citations live only in the stored blocks: re-render the finished turn.
-    if (cited) await openConversation(currentId);
-    else { await loadList(); prefillMessage(); }
+    streams.delete(id);
+    if (currentId !== id) await loadList();  // finished out of sight: reopening loads it
+    else {
+      syncControls();
+      // Citations live only in the stored blocks: re-render the finished turn.
+      if (cited) await openConversation(id);
+      else { await loadList(); prefillMessage(); }
+    }
   }
 }
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text || quizLocked) return;
+  if (!text || quizLocked || streams.has(currentId)) return;
   if (!currentId) await newConversation();
   input.value = "";
   if (nextStep("message")) playback.next += 1;

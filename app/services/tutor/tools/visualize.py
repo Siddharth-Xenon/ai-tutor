@@ -17,7 +17,15 @@ from app.services.agent.events import SubagentEndEvent
 from app.services.agent.spec import AgentSpec
 from app.services.agent.subagent import SubagentRunner
 from app.services.agent.tool import BlockResult, ToolError
-from app.services.tutor.visuals import SUBMIT_VISUAL, SubmitVisualInput, Visual
+from app.services.tutor.visuals import (
+    CHECK_VISUAL,
+    SUBMIT_VISUAL,
+    CheckVisualInput,
+    SubmitVisualInput,
+    Visual,
+    describe_issues,
+)
+from app.utils.html_syntax import check_html_syntax
 
 VISUALIZE_FAILED = (
     "The Visualizer could not finish ({status}). Continue without a Visual."
@@ -50,6 +58,33 @@ class VisualizeInput(BaseModel):
 def visualize_brief(concept: str, idea: str, interaction: str) -> str:
     """The Visualizer's whole context."""
     return f"Concept: {concept}\n\nIdea: {idea}\n\nInteraction: {interaction}"
+
+
+class CheckVisual:
+    """The Visualizer's syntax check for a draft: the same check
+    ``submit_visual`` runs, so a draft that passes here submits."""
+
+    name = CHECK_VISUAL
+    description = (
+        "Check a draft's HTML and every inline script for syntax errors. Returns "
+        "'No errors.' or each error's line and column in your HTML and a message."
+    )
+    input_model: ClassVar[type[BaseModel]] = CheckVisualInput
+
+    async def run(self, tool_input: Any) -> Any:
+        """The Visualizer reads the errors as text; the Trace keeps them as
+        ``{"errors": [{line, column, message}]}``, empty when there are none."""
+        assert isinstance(tool_input, CheckVisualInput)
+        issues = check_html_syntax(tool_input.html)
+        return BlockResult(
+            blocks=[{"type": "text", "text": describe_issues(issues)}],
+            trace={
+                "errors": [
+                    {"line": i.line, "column": i.column, "message": i.message}
+                    for i in issues
+                ]
+            },
+        )
 
 
 class SubmitVisual:

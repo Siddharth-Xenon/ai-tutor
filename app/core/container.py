@@ -37,7 +37,7 @@ from app.services.tutor.specs import researcher_spec, visualizer_spec
 from app.services.tutor.tools.mark_explained import MarkExplained
 from app.services.tutor.tools.research import Research
 from app.services.tutor.tools.search_sources import SearchSources
-from app.services.tutor.tools.visualize import SubmitVisual, Visualize
+from app.services.tutor.tools.visualize import CheckVisual, SubmitVisual, Visualize
 from app.services.tutor.turn import TutorTurn
 
 
@@ -161,7 +161,8 @@ def build_container(
     subagents = SubagentRunner(AgentLoop(model, settings.prices, tracer))
     research = Research(subagents, researcher_spec(settings, ToolRegistry([search])))
     visualize = Visualize(
-        subagents, visualizer_spec(settings, ToolRegistry([SubmitVisual()]))
+        subagents,
+        visualizer_spec(settings, ToolRegistry([CheckVisual(), SubmitVisual()])),
     )
     tutor_tools = ToolRegistry(
         [

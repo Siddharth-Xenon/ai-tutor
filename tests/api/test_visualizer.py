@@ -68,7 +68,7 @@ async def test_visualize_runs_an_isolated_visualizer_and_streams_the_visual(
     assert "Range peaks at a 45 degree launch angle." in brief
     assert "Change the launch angle with a slider." in brief
     assert "Why is 45 degrees" not in json.dumps(visualizer.messages)
-    assert [t["name"] for t in visualizer.tools] == ["submit_visual"]
+    assert [t["name"] for t in visualizer.tools] == ["check_visual", "submit_visual"]
     assert visualizer.model == settings.visualizer_model
     assert visualizer.effort == settings.visualizer_effort
     assert visualizer.max_tokens == settings.visualizer_max_tokens

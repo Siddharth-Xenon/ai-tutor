@@ -13,13 +13,35 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
+from app.utils.html_syntax import SyntaxIssue, check_html_syntax
 
 VISUALIZER = "visualizer"
 """The Visualizer's AgentSpec name, stored as ``agent_runs.agent``."""
 
 SUBMIT_VISUAL = "submit_visual"
 """The Visualizer's final tool: its valid input is the Visual."""
+
+CHECK_VISUAL = "check_visual"
+"""The Visualizer's syntax check for a draft, run as often as it likes."""
+
+NO_ERRORS = "No errors."
+
+
+def describe_issues(issues: Sequence[SyntaxIssue]) -> str:
+    """The syntax errors as the Visualizer reads them: one per line, each with
+    its place in the page it wrote."""
+    if not issues:
+        return NO_ERRORS
+    return "\n".join(f"Line {i.line}, column {i.column}: {i.message}" for i in issues)
+
+
+class CheckVisualInput(BaseModel):
+    html: str = Field(
+        min_length=1,
+        description="A draft of the Visual's HTML, exactly as you would submit it.",
+    )
 
 
 class SubmitVisualInput(BaseModel):
@@ -47,6 +69,20 @@ class SubmitVisualInput(BaseModel):
             "<script>, no external resources."
         ),
     )
+
+    @field_validator("html")
+    @classmethod
+    def _passes_the_syntax_check(cls, html: str) -> str:
+        """The same check as ``check_visual``. Failing it makes the submit an
+        ``is_error`` result rather than the run's end: a final call counts only
+        when its input validates, so the Visualizer fixes the page and resubmits."""
+        issues = check_html_syntax(html)
+        if issues:
+            raise ValueError(
+                "the HTML has syntax errors. Fix each one and submit again.\n"
+                + describe_issues(issues)
+            )
+        return html
 
 
 CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"

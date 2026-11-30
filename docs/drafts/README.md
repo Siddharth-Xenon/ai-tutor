@@ -131,7 +131,9 @@ Pick whatever interests you. Each section opens with one line and expands for th
   <img src="docs/media/pythagores.png" alt="A Pythagorean theorem Visual inline in a Tutor reply, with sliders for the two leg lengths" width="80%">
 </p>
 
-<p align="center">▶ <a href="docs/media/token_bucket.gif">Watch a token bucket Visual in action (MP4, 4.9 MB)</a></p>
+<p align="center">
+  <img src="docs/media/token_bucket.gif" alt="A token bucket Visual: requests drain the bucket while it refills at a fixed rate" width="80%">
+</p>
 
 <details>
 <summary>Read more: 3 design decisions</summary>

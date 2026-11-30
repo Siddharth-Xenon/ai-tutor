@@ -108,3 +108,10 @@ forbidden_modules = ["app.services.tutor", "app.services.learning"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# Cases that call a real, paid service (the model, OpenAI, Pinecone) are
+# marked integration and left out of a plain run, even with keys in .env.
+# Run them on purpose: pytest -m integration
+addopts = ["-m", "not integration"]
+markers = [
+    "integration: calls a real, paid service; runs only with -m integration",
+]

@@ -1,8 +1,8 @@
 """Seam 1: demo mode plays a recorded Conversation back with no keys.
 
 The recording is made through the real app with fakes at the ports; the demo
-container then runs on that database with no key, so any model, embedder or
-vector-store call would fail the test.
+container then runs on that database with its own replay model, and fakes
+that fail when called at every other port.
 """
 
 import json
@@ -16,7 +16,8 @@ import pytest
 from app.core.config import Settings
 from app.core.container import build_container
 from app.main import create_app
-from tests.api.conftest import parse_sse, send
+from tests.api.conftest import fake_container, parse_sse, send
+from tests.fakes.extractor import FakeExtractor
 from tests.fakes.model import ScriptedModelClient, ScriptedReply, ToolCall
 from tests.fakes.vectors import FakeEmbedder, FakeVectorStore
 
@@ -79,12 +80,7 @@ async def record(settings: Settings) -> str:
             ScriptedReply("Well done on both."),
         ]
     )
-    container = build_container(
-        settings,
-        model_client=model,
-        embedder=FakeEmbedder(),
-        vector_store=FakeVectorStore(),
-    )
+    container = fake_container(settings, model=model)
     async for client in _client(container):
         cid = (await client.post(API)).json()["id"]
         events = parse_sse(await send(client, cid, "Teach me backprop"))
@@ -106,11 +102,30 @@ async def recorded(db_settings: Settings) -> str:
     return await record(db_settings)
 
 
+def armed[T: FakeExtractor | FakeEmbedder | FakeVectorStore](fake: T) -> T:
+    """Arms the fake's one-shot failure: the first call raises and disarms it."""
+    fake.fail_next = AssertionError("Demo playback must not reach this port.")
+    return fake
+
+
 @pytest.fixture
 async def demo(db_settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
-    container = build_container(db_settings, demo_mode=True, replay_delay_s=0)
+    # Built here, not with fake_container: the model and tracer must stay demo
+    # mode's own (replay, no-op). Every other port is an armed fake; one still
+    # armed at teardown was never called, so playback reached none of them.
+    fakes = (armed(FakeExtractor()), armed(FakeEmbedder()), armed(FakeVectorStore()))
+    extractor, embedder, store = fakes
+    container = build_container(
+        db_settings,
+        demo_mode=True,
+        replay_delay_s=0,
+        extractor=extractor,
+        embedder=embedder,
+        vector_store=store,
+    )
     async for client in _client(container):
         yield client
+    assert all(fake.fail_next is not None for fake in fakes)
 
 
 def text_of(events: list[tuple[str, dict[str, Any]]]) -> str:

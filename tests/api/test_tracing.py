@@ -8,11 +8,11 @@ import httpx
 import pytest
 
 from app.core.config import Settings
-from app.core.container import build_container, build_tracer
+from app.core.container import build_tracer
 from app.main import create_app
 from app.services.agent.loop import MODEL_FAILED
 from app.services.agent.tracing import NOOP_TRACER
-from tests.api.conftest import send
+from tests.api.conftest import fake_container, send
 from tests.api.test_researcher import (
     library_results as library_results,  # a fixture, used by name
 )
@@ -173,9 +173,7 @@ async def test_turns_of_one_conversation_share_its_session(
 
 async def test_app_shutdown_flushes_the_tracer(settings: Settings) -> None:
     tracer = RecordingTracer()
-    container = build_container(
-        settings, model_client=ScriptedModelClient(), tracer=tracer
-    )
+    container = fake_container(settings, tracer=tracer)
     app = create_app(container)
 
     async with app.router.lifespan_context(app):

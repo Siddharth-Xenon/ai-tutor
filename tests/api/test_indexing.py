@@ -2,20 +2,16 @@
 Library namespace; ``init`` and ``reindex`` keep the index in step with SQLite.
 Fakes at the ports (ADR-0004)."""
 
-from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
 from app.core.config import Settings
-from app.core.container import Container, build_container
+from app.core.container import Container
 from app.core.exceptions import VectorStoreError
-from app.main import create_app, prepare
 from app.services.rag.indexing import LIBRARY
-from tests.fakes.extractor import FakeExtractor, fake_document
-from tests.fakes.model import ScriptedModelClient
+from tests.fakes.extractor import fake_document
 from tests.fakes.vectors import FakeEmbedder, FakeVectorStore
 
 LECTURE = fake_document(
@@ -28,43 +24,8 @@ LECTURE = fake_document(
 
 
 @pytest.fixture
-def store() -> FakeVectorStore:
-    return FakeVectorStore()
-
-
-@pytest.fixture
-def embedder() -> FakeEmbedder:
-    return FakeEmbedder()
-
-
-@pytest.fixture
-async def container(
-    tmp_path: Path, store: FakeVectorStore, embedder: FakeEmbedder
-) -> AsyncIterator[Container]:
-    settings = Settings(
-        _env_file=None,  # pyright: ignore[reportCallIssue]
-        database_url=f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
-        upload_dir=str(tmp_path / "uploads"),
-        upsert_batch_size=2,
-        visibility_timeout_s=0.5,
-    )
-    built = build_container(
-        settings,
-        model_client=ScriptedModelClient(),
-        extractor=FakeExtractor(),
-        embedder=embedder,
-        vector_store=store,
-    )
-    await prepare(built)
-    yield built
-    await built.database.dispose()
-
-
-@pytest.fixture
-async def client(container: Container) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=create_app(container))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
+def settings(settings: Settings) -> Settings:
+    return settings.model_copy(update={"upsert_batch_size": 2})
 
 
 async def upload(client: httpx.AsyncClient, data: bytes = LECTURE) -> dict[str, Any]:

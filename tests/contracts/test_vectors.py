@@ -1,11 +1,11 @@
 """Seam 2: every ``Embedder`` and ``VectorStore`` honours the same contract.
 
-Runs against the fakes always, and against OpenAI / Pinecone when their keys
-are present (each test uses its own namespace and cleans up after itself).
+Runs against the fakes; the OpenAI and Pinecone cases are integration tests
+(``pytest -m integration``; each uses its own namespace and cleans up after
+itself).
 """
 
 import asyncio
-import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 
@@ -14,15 +14,26 @@ import pytest
 from app.core.config import Settings
 from app.core.container import build_embedder, build_vector_store
 from app.core.ports import Embedder, VectorStore
+from tests.contracts.conftest import live
 from tests.fakes.vectors import FakeEmbedder, FakeVectorStore
 
-EMBEDDERS = [pytest.param(FakeEmbedder, id="fake")]
-if os.environ.get("OPENAI_API_KEY") or Settings().openai_api_key:
-    EMBEDDERS.append(pytest.param(lambda: build_embedder(Settings()), id="openai"))
+EMBEDDERS = [
+    pytest.param(FakeEmbedder, id="fake"),
+    pytest.param(
+        lambda: build_embedder(Settings()),
+        id="openai",
+        marks=live(Settings().openai_api_key, "OPENAI_API_KEY"),
+    ),
+]
 
-STORES = [pytest.param(FakeVectorStore, id="fake")]
-if os.environ.get("PINECONE_API_KEY") or Settings().pinecone_api_key:
-    STORES.append(pytest.param(lambda: build_vector_store(Settings()), id="pinecone"))
+STORES = [
+    pytest.param(FakeVectorStore, id="fake"),
+    pytest.param(
+        lambda: build_vector_store(Settings()),
+        id="pinecone",
+        marks=live(Settings().pinecone_api_key, "PINECONE_API_KEY"),
+    ),
+]
 
 
 @pytest.mark.parametrize("make_embedder", EMBEDDERS)

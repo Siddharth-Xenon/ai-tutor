@@ -1,20 +1,13 @@
 """Seam 1: ``search_sources`` and the Library in the context message, through
 the real app with fakes at the ports."""
 
-from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 
 import httpx
-import pytest
 
-from app.core.config import Settings
-from app.core.container import Container, build_container
-from app.main import create_app, prepare
 from tests.api.conftest import parse_sse, send
 from tests.fakes.extractor import FakeExtractor, fake_document
 from tests.fakes.model import ScriptedModelClient, ScriptedReply, ToolCall
-from tests.fakes.vectors import FakeEmbedder, FakeVectorStore
 
 LECTURE = fake_document(
     [
@@ -22,45 +15,6 @@ LECTURE = fake_document(
         "## Hoisting\n\nDeclarations move to the top of their scope.",
     ]
 )
-
-
-@pytest.fixture
-def model() -> ScriptedModelClient:
-    return ScriptedModelClient()
-
-
-@pytest.fixture
-def extractor() -> FakeExtractor:
-    return FakeExtractor()
-
-
-@pytest.fixture
-async def container(
-    tmp_path: Path, model: ScriptedModelClient, extractor: FakeExtractor
-) -> AsyncIterator[Container]:
-    settings = Settings(
-        _env_file=None,  # pyright: ignore[reportCallIssue]
-        database_url=f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
-        upload_dir=str(tmp_path / "uploads"),
-        visibility_timeout_s=0.5,
-    )
-    built = build_container(
-        settings,
-        model_client=model,
-        extractor=extractor,
-        embedder=FakeEmbedder(),
-        vector_store=FakeVectorStore(),
-    )
-    await prepare(built)
-    yield built
-    await built.database.dispose()
-
-
-@pytest.fixture
-async def client(container: Container) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=create_app(container))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
 
 
 async def upload(

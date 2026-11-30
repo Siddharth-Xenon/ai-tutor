@@ -11,6 +11,7 @@ import pytest
 from app.core.config import Settings
 from app.core.ports import ContentBlock, ModelRequest, ModelStreamEvent
 from tests.api.conftest import parse_sse, send
+from tests.fakes.extractor import fake_document
 from tests.fakes.model import ScriptedModelClient, ScriptedReply, ToolCall
 
 API = "/api/v1/conversations"
@@ -22,7 +23,12 @@ SEARCH_RESULT: ContentBlock = {
     "content": [{"type": "text", "text": "A closure captures its scope."}],
     "citations": {"enabled": True},
 }
-UNUSED_RESULT: ContentBlock = {**SEARCH_RESULT, "source": "lecture3.pdf p.9"}
+LECTURE = fake_document(
+    [
+        "# Functions\n\nA function maps inputs to outputs.",
+        "# Closures\n\nA closure captures its scope.",
+    ]
+)
 
 
 def cited_brief() -> list[ContentBlock]:
@@ -102,15 +108,17 @@ def researcher_replies() -> list[ScriptedReply]:
 
 
 @pytest.fixture
-def library_results(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``search_sources`` returns two results without a real Library."""
-    from app.services.agent.tool import BlockResult
-    from app.services.tutor.tools.search_sources import SearchSources
-
-    async def run(self: SearchSources, tool_input: Any) -> BlockResult:
-        return BlockResult(blocks=[SEARCH_RESULT, UNUSED_RESULT], trace=[])
-
-    monkeypatch.setattr(SearchSources, "run", run)
+async def library_results(client: httpx.AsyncClient) -> None:
+    """A ready Source whose two Chunks ``search_sources`` returns, uploaded
+    through the fake extractor, embedder and store: page 2 is
+    ``SEARCH_RESULT``, page 1 a result the brief does not cite."""
+    response = await client.post(
+        "/api/v1/sources",
+        files={"file": ("lecture3.pdf", LECTURE, "application/pdf")},
+    )
+    assert response.status_code == 202
+    (source,) = (await client.get("/api/v1/sources")).json()
+    assert source["status"] == "ready"
 
 
 @pytest.mark.usefixtures("library_results")

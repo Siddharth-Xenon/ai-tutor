@@ -114,6 +114,8 @@ class Settings(BaseSettings):
     # Vectors per upsert request, and how long to wait for them to be queryable.
     upsert_batch_size: int = Field(default=100, gt=0)
     visibility_timeout_s: float = Field(default=60.0, gt=0)
+    # N: candidates taken from the vector index before keeping the top k.
+    retrieval_top_n: int = Field(default=20, gt=0)
 
     # Tracing to Langfuse (ADR-0008): on when both keys are set. The base URL
     # is the project's region: jp here; cloud. (EU) or us.cloud. elsewhere.

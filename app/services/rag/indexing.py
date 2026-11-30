@@ -3,11 +3,16 @@
 SQLite is the source of truth; Pinecone holds a derived index keyed by chunk
 id with metadata ``chunk_id``, ``source_id``, ``page``, ``content_hash`` and
 never the text (ADR-0004). ``reindex`` rebuilds it from SQLite.
+
+A vector's ``content_hash`` covers everything that shapes it: the Chunk's
+text, the chunker version that cut it and the embedding model. Changing any of
+them makes the stored vector stale, so ``reindex`` embeds it again.
 """
 
 import asyncio
+import hashlib
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,12 +26,18 @@ LIBRARY = "library"
 NOT_SEARCHABLE = "The vectors were stored but did not become searchable in time."
 
 
-def metadata_of(chunk: Chunk) -> dict[str, Any]:
+def vector_hash(chunk: Chunk, embedding_model: str) -> str:
+    """The ``content_hash`` a fresh vector of ``chunk`` carries."""
+    parts = (embedding_model, chunk.chunker_version, chunk.content_hash)
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+def metadata_of(chunk: Chunk, embedding_model: str) -> dict[str, Any]:
     return {
         "chunk_id": str(chunk.id),
         "source_id": chunk.source_id,
         "page": chunk.page,
-        "content_hash": chunk.content_hash,
+        "content_hash": vector_hash(chunk, embedding_model),
     }
 
 
@@ -38,12 +49,14 @@ class LibraryIndex:
         embedder: Embedder,
         store: VectorStore,
         *,
+        embedding_model: str,
         batch_size: int,
         visibility_timeout_s: float,
         poll_interval_s: float = 0.05,
     ) -> None:
         self._embedder = embedder
         self._store = store
+        self._embedding_model = embedding_model
         self._batch_size = batch_size
         self._timeout = visibility_timeout_s
         self._poll = poll_interval_s
@@ -60,19 +73,29 @@ class LibraryIndex:
             await self._store.upsert(
                 LIBRARY,
                 [
-                    (str(c.id), v, metadata_of(c))
+                    (str(c.id), v, metadata_of(c, self._embedding_model))
                     for c, v in zip(batch, vectors, strict=True)
                 ],
             )
-        await self._wait_visible([str(c.id) for c in chunks])
+        await self._wait_visible(chunks)
 
-    async def _wait_visible(self, ids: list[str]) -> None:
-        # Pinecone is eventually consistent: poll until every id reads back.
+    def is_current(self, chunk: Chunk, metadata: dict[str, Any] | None) -> bool:
+        """Whether a stored vector's ``metadata`` matches ``chunk`` as it
+        would be embedded now."""
+        expected = vector_hash(chunk, self._embedding_model)
+        return metadata is not None and metadata.get("content_hash") == expected
+
+    async def _wait_visible(self, chunks: Sequence[Chunk]) -> None:
+        # Pinecone is eventually consistent: poll until every id reads back
+        # with the new hash. An id alone is not enough: a re-embedded Chunk's
+        # old vector has the same id and is readable at once.
         deadline = time.monotonic() + self._timeout
-        missing = set(ids)
+        missing = {str(c.id): c for c in chunks}
         while True:
             found = await self._store.fetch(LIBRARY, sorted(missing))
-            missing -= set(found)
+            for id_, metadata in found.items():
+                if self.is_current(missing[id_], metadata):
+                    del missing[id_]
             if not missing:
                 return
             if time.monotonic() >= deadline:
@@ -85,28 +108,42 @@ class LibraryIndex:
 
 @dataclass(frozen=True, slots=True)
 class ReindexReport:
+    rechunked: int
+    """Sources cut again because an older chunker cut them."""
     embedded: int
     skipped: int
     deleted: int
 
 
 class ReindexService:
-    """``init`` and ``reindex``: the author's commands for the vector index."""
+    """``init`` and ``reindex``: the author's commands for the vector index.
+
+    ``rechunk`` re-chunks the Sources an older chunker cut and returns how
+    many (``IngestionService.rechunk_outdated``); it is passed in because
+    ingestion depends on this module.
+    """
 
     def __init__(
-        self, database: Database, store: VectorStore, library: LibraryIndex
+        self,
+        database: Database,
+        store: VectorStore,
+        library: LibraryIndex,
+        rechunk: Callable[[], Awaitable[int]],
     ) -> None:
         self._database = database
         self._store = store
         self._library = library
+        self._rechunk = rechunk
 
     async def init(self) -> None:
         """Create the index (1536 dims, cosine). Safe to rerun."""
         await self._store.ensure_index()
 
     async def run(self) -> ReindexReport:
-        """Re-embed Chunks whose hash changed or that are missing; delete
-        vectors whose Chunk no longer exists."""
+        """Re-chunk Sources an older chunker cut, re-embed Chunks whose hash
+        changed or that are missing, then delete vectors whose Chunk no
+        longer exists."""
+        rechunked = await self._rechunk()
         async with self._database.unit_of_work() as session:
             chunks = await SourceRepository(session).all_ready_chunks()
         wanted = {str(c.id): c for c in chunks}
@@ -116,7 +153,7 @@ class ReindexService:
         stale = [
             c
             for id_, c in wanted.items()
-            if stored.get(id_, {}).get("content_hash") != c.content_hash
+            if not self._library.is_current(c, stored.get(id_))
         ]
         orphans = [id_ for id_ in stored_ids if id_ not in wanted]
         if stale:
@@ -124,5 +161,8 @@ class ReindexService:
         if orphans:
             await self._library.remove(orphans)
         return ReindexReport(
-            embedded=len(stale), skipped=len(wanted) - len(stale), deleted=len(orphans)
+            rechunked=rechunked,
+            embedded=len(stale),
+            skipped=len(wanted) - len(stale),
+            deleted=len(orphans),
         )

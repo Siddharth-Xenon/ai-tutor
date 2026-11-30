@@ -28,6 +28,7 @@ async def _reindex() -> None:
     report = await container.reindex.run()
     await container.database.dispose()
     print(
+        f"Re-chunked {report.rechunked} Sources. "
         f"Embedded {report.embedded}, skipped {report.skipped} unchanged, "
         f"deleted {report.deleted} orphaned."
     )

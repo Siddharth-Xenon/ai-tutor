@@ -3,8 +3,9 @@
 A Visual is model-written HTML, so it only ever renders inside an opaque-origin
 ``<iframe sandbox="allow-scripts">`` (ADR-0009). The server, not the browser,
 wraps the model's markup in the framed document: a CSP that blocks every
-network load, then the app's base stylesheet, then the model's markup, which
-may override those styles. ``frame_document`` is the one place that wrapper is
+network load, then the app's base stylesheet and an error reporter that tells
+the parent page when the Visual throws, then the model's markup, which may
+override those styles. ``frame_document`` is the one place that wrapper is
 built, for the live stream and for stored Conversations alike.
 """
 
@@ -69,13 +70,33 @@ body { margin: 0; padding: 12px; font: 15px/1.5 system-ui, sans-serif;
 button, input, select, textarea { font: inherit; color: inherit; }
 """
 
+# Tells the parent page that the Visual broke, once, so it can swap the frame
+# for the broken notice (app/static/app.js listens for "visual-error"). The
+# target origin is "*" because this opaque-origin frame can't name the app's
+# origin; the message carries only the error text. The parent checks the
+# message's source frame, and nothing stores the error or sends it to the
+# Tutor (ADR-0009).
+ERROR_REPORTER = """\
+(() => {
+  let sent = false;
+  const report = (message) => {
+    if (sent) return;
+    sent = true;
+    parent.postMessage({ type: "visual-error", message: String(message) }, "*");
+  };
+  addEventListener("error", (e) => report(e.message || "Script error"));
+  addEventListener("unhandledrejection", (e) => report(e.reason?.message ?? e.reason));
+})();
+"""
+
 # Everything before the model's markup, in order. The CSP meta must come first:
-# it governs only what follows it. Ticket 06's error reporter goes after the
-# stylesheet, still before the model's scripts, so it sees their errors.
+# it governs only what follows it. The error reporter comes before the model's
+# scripts, so it is listening when they run.
 _FRAME_HEAD: tuple[str, ...] = (
     '<meta charset="utf-8">',
     f'<meta http-equiv="Content-Security-Policy" content="{CSP}">',
     f"<style>\n{BASE_STYLESHEET}</style>",
+    f"<script>\n{ERROR_REPORTER}</script>",
 )
 
 

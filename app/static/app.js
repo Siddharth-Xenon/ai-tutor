@@ -105,3 +105,42 @@ input.addEventListener("keydown", (e) => {
 });
 document.getElementById("new-conversation").onclick = newConversation;
 loadList();
+
+// Library: upload PDFs and poll their status while any is still processing.
+const sourcesApi = "/api/v1/sources";
+const sourceList = document.getElementById("source-list");
+let pollTimer = null;
+
+function sourceLine(s) {
+  const li = document.createElement("li");
+  li.className = `source ${s.status}`;
+  const name = document.createElement("span");
+  name.className = "name";
+  name.textContent = s.filename;
+  const meta = document.createElement("span");
+  meta.className = "meta";
+  const pages = s.page_count == null ? "" : ` - ${s.page_count} p.`;
+  const skipped = s.skipped_pages.length ? ` - ${s.skipped_pages.length} image-only skipped` : "";
+  meta.textContent = s.status === "failed" ? `failed: ${s.error}` : `${s.status}${pages}${skipped}`;
+  li.append(name, meta);
+  return li;
+}
+
+async function loadSources() {
+  const sources = await (await fetch(sourcesApi)).json();
+  sourceList.replaceChildren(...sources.map(sourceLine));
+  clearTimeout(pollTimer);
+  if (sources.some((s) => s.status === "processing")) pollTimer = setTimeout(loadSources, 1500);
+}
+
+document.getElementById("upload").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const body = new FormData();
+  body.append("file", file);
+  const response = await fetch(sourcesApi, { method: "POST", body });
+  if (!response.ok) alert((await response.json()).error?.message ?? "Upload failed.");
+  loadSources();
+});
+loadSources();

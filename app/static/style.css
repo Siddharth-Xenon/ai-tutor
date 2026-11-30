@@ -18,3 +18,12 @@ body { margin: 0; height: 100vh; display: flex; font: 15px/1.5 system-ui, sans-s
 #composer { display: flex; gap: 8px; padding: 12px 24px; border-top: 1px solid var(--line); }
 #composer textarea { flex: 1; resize: vertical; font: inherit; padding: 8px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
 @media (max-width: 640px) { #sidebar { display: none; } #messages, #composer { padding-left: 16px; padding-right: 16px; } }
+#library { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 8px; }
+#library h2 { font-size: 13px; text-transform: uppercase; color: var(--muted); margin: 4px 0 8px; }
+#upload-label { display: block; text-align: center; padding: 8px; border: 1px dashed var(--line); border-radius: 6px; cursor: pointer; }
+#source-list { list-style: none; padding: 0; margin: 8px 0 0; }
+#source-list li { display: flex; flex-direction: column; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+#source-list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#source-list .meta { font-size: 12px; color: var(--muted); }
+#source-list .failed .meta { color: #c0392b; }
+#source-list .ready .meta { color: var(--accent); }

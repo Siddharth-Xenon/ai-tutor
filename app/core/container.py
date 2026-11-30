@@ -9,9 +9,11 @@ from dataclasses import dataclass
 from anthropic import AsyncAnthropic
 
 from app.clients.anthropic_model import AnthropicModelClient
+from app.clients.pymupdf_extractor import PyMuPdfExtractor
 from app.core.config import Settings
 from app.core.database import Database
-from app.core.ports import ModelClient
+from app.core.ports import Extractor, ModelClient
+from app.services.rag.ingestion import IngestionService
 from app.services.tutor.conversations import ConversationService
 from app.services.tutor.turn import TutorTurn
 
@@ -21,6 +23,8 @@ class Container:
     settings: Settings
     database: Database
     model_client: ModelClient
+    extractor: Extractor
+    ingestion: IngestionService
     conversations: ConversationService
     tutor_turn: TutorTurn
 
@@ -36,15 +40,25 @@ def build_model_client(settings: Settings) -> ModelClient:
     return AnthropicModelClient(client, refusal_fallback=settings.refusal_fallback)
 
 
+def build_extractor() -> Extractor:
+    return PyMuPdfExtractor()
+
+
 def build_container(
-    settings: Settings, *, model_client: ModelClient | None = None
+    settings: Settings,
+    *,
+    model_client: ModelClient | None = None,
+    extractor: Extractor | None = None,
 ) -> Container:
     database = Database(settings.database_url)
     model = model_client or build_model_client(settings)
+    pdf = extractor or build_extractor()
     return Container(
         settings=settings,
         database=database,
         model_client=model,
+        extractor=pdf,
+        ingestion=IngestionService(database, pdf, settings.upload_dir),
         conversations=ConversationService(database),
         tutor_turn=TutorTurn(database, model, settings),
     )

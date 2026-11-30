@@ -17,6 +17,8 @@ from app.clients.pymupdf_extractor import PyMuPdfExtractor
 from app.core.config import Settings
 from app.core.database import Database
 from app.core.ports import Embedder, Extractor, ModelClient, VectorStore
+from app.services.agent.loop import AgentLoop
+from app.services.agent.subagent import SubagentRunner
 from app.services.agent.tool import Tool, ToolRegistry
 from app.services.learning.explained import ExplainedRecorder
 from app.services.rag.indexing import LibraryIndex, ReindexService
@@ -24,7 +26,9 @@ from app.services.rag.ingestion import IngestionService
 from app.services.rag.retrieval import LibrarySearch
 from app.services.tutor.conversations import ConversationService
 from app.services.tutor.quiz import AskQuiz
+from app.services.tutor.specs import researcher_spec
 from app.services.tutor.tools.mark_explained import MarkExplained
+from app.services.tutor.tools.research import Research
 from app.services.tutor.tools.search_sources import SearchSources
 from app.services.tutor.turn import TutorTurn
 
@@ -96,10 +100,16 @@ def build_container(
         batch_size=settings.upsert_batch_size,
         visibility_timeout_s=settings.visibility_timeout_s,
     )
+    search = SearchSources(LibrarySearch(database, vectorizer, store))
+    research = Research(
+        SubagentRunner(AgentLoop(model, settings.prices)),
+        researcher_spec(settings, ToolRegistry([search])),
+    )
     tutor_tools = ToolRegistry(
         [
             MarkExplained(ExplainedRecorder(database)),
-            SearchSources(LibrarySearch(database, vectorizer, store)),
+            search,
+            research,
             AskQuiz(),
             *extra_tools,
         ]

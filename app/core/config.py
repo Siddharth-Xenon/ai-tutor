@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     # on (spike 05); Claude rejects forced tool_choice with thinking, so set
     # this false when MODEL_BASE_URL points at Anthropic.
     grader_force_tool: bool = True
+    # The Researcher Subagent, started by the Tutor's research tool.
+    researcher_model: str = "deepseek-v4-pro"
+    researcher_effort: str = "low"
+    researcher_max_tokens: int = Field(default=16_000, gt=0)
     # Tool rounds per Subagent run.
     subagent_max_tool_rounds: int = Field(default=8, gt=0)
     context_max_concepts: int = Field(default=50, gt=0)

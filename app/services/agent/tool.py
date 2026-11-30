@@ -33,6 +33,10 @@ class Tool(Protocol):
     async def run(self, tool_input: Any) -> Any: ...
 
 
+class ToolError(Exception):
+    """Raised by a tool to fail with a message safe to show the model."""
+
+
 @dataclass(frozen=True, slots=True)
 class BlockResult:
     """A tool result given as content blocks (e.g. ``search_result``) instead
@@ -98,6 +102,8 @@ class ToolRegistry:
             return _error(tool_use_id, _invalid(exc))
         try:
             result = await tool.run(parsed)
+        except ToolError as exc:
+            return _error(tool_use_id, str(exc))
         except Exception:
             logger.exception("Tool %s failed", tool.name)
             return _error(tool_use_id, TOOL_FAILED)

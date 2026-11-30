@@ -176,7 +176,10 @@ class TutorTurn:
     ) -> AsyncIterator[TutorEvent]:
         """The loop's events, with the answer key removed from the Quiz."""
         events = self._loop.run(
-            self._spec, history, _ConversationSink(self._database, conversation_id)
+            self._spec,
+            history,
+            _ConversationSink(self._database, conversation_id),
+            _AgentRunStore(self._database, conversation_id),
         )
         async for event in events:
             if isinstance(event, ToolCallEvent) and event.tool == ASK_QUIZ:

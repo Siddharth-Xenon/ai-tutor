@@ -16,9 +16,10 @@ import contextlib
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import replace
-from typing import Any, Protocol
+from typing import Any
 
 from app.core.ports import ContentBlock
+from app.services.agent.calls import AgentRunStore
 from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
@@ -31,6 +32,8 @@ from app.services.agent.loop import AgentLoop
 from app.services.agent.spec import AgentSpec
 from app.services.agent.usage import RequestMetadata
 
+__all__ = ["AgentRunStore", "SubagentRunner", "merge"]
+
 _CLEANUP: set[asyncio.Future[None]] = set()
 """Writes that record a cancelled run; held so they finish after Stop."""
 
@@ -39,24 +42,6 @@ _NOTICE_STATUS = {
     "tool_round_cap": "capped",
     "max_tokens": "failed",
 }
-
-
-class AgentRunStore(Protocol):
-    """Stores agent runs. Each call is its own Unit of Work."""
-
-    async def start(
-        self, run_id: str, parent_tool_use_id: str, agent: str, model: str
-    ) -> None: ...
-
-    async def add_message(
-        self,
-        run_id: str,
-        role: str,
-        content: list[ContentBlock],
-        metadata: RequestMetadata | None,
-    ) -> None: ...
-
-    async def finish(self, run_id: str, status: str) -> None: ...
 
 
 class _RunSink:

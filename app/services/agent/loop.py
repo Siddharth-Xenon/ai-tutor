@@ -19,6 +19,10 @@ A valid call to ``spec.final_tool`` ends the run at once: the call is the
 result, so nothing runs and no tool results are stored. An invalid one gets
 its ``is_error`` result like any other tool, so the model can try again.
 
+Each client tool runs with ``current_call`` set (``app.services.agent.calls``):
+events a tool emits, such as a Subagent run it starts, stream as they arrive,
+before that round's results.
+
 Reaching the spec's tool-round cap ends the turn with a notice once that
 round's results are stored.
 """
@@ -27,7 +31,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Mapping
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.core.config import ModelPrice
 from app.core.ports import (
@@ -37,12 +41,13 @@ from app.core.ports import (
     ModelRequest,
     ModelResponse,
 )
+from app.services.agent.calls import AgentRunStore, ToolCall, current_call
 from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
     PausedEvent,
-    RunEvent,
     ServerToolEvent,
+    SubagentEvent,
     TextDeltaEvent,
     ThinkingSummaryEvent,
     ToolCallEvent,
@@ -87,8 +92,14 @@ class AgentLoop:
         self._prices = prices
 
     async def run(
-        self, spec: AgentSpec, history: list[ApiMessage], sink: MessageSink
-    ) -> AsyncIterator[RunEvent]:
+        self,
+        spec: AgentSpec,
+        history: list[ApiMessage],
+        sink: MessageSink,
+        runs: AgentRunStore | None = None,
+    ) -> AsyncIterator[SubagentEvent]:
+        """Run ``spec`` from ``history``. ``runs`` stores the Subagent runs
+        its tools start."""
         messages = list(history)
         rounds = 0
         while True:
@@ -126,13 +137,20 @@ class AgentLoop:
                 yield TurnEndEvent(stop)
                 return
             pause = _pause_call(spec, calls)
-            outcomes = await asyncio.gather(
+            emitted: asyncio.Queue[SubagentEvent] = asyncio.Queue()
+            gathered = asyncio.gather(
                 *(
-                    self._outcome(spec, call, pause)
+                    self._outcome(spec, call, pause, emitted, runs)
                     for call in calls
                     if call is not pause
                 )
             )
+            try:
+                async for event in _drain(emitted, gathered):
+                    yield event
+            finally:
+                gathered.cancel()  # no-op once done; Stop cancels running tools
+            outcomes = gathered.result()
             results = [outcome.block for outcome in outcomes]
             if pause is not None:
                 ran = [call for call in calls if call is not pause]
@@ -153,8 +171,15 @@ class AgentLoop:
                 return
 
     async def _outcome(
-        self, spec: AgentSpec, call: ContentBlock, pause: ContentBlock | None
+        self,
+        spec: AgentSpec,
+        call: ContentBlock,
+        pause: ContentBlock | None,
+        emitted: asyncio.Queue[SubagentEvent],
+        runs: AgentRunStore | None,
     ) -> ToolOutcome:
+        # Each gathered call runs in its own task, so this setting is its own.
+        current_call.set(ToolCall(call["id"], emitted.put_nowait, runs))
         if pause is not None and call["name"] == spec.pause_tool:
             return spec.tools.validate(call) or error_outcome(
                 call["id"], ONE_PAUSE.format(name=spec.pause_tool)
@@ -205,6 +230,21 @@ class AgentLoop:
         )
         await sink.assistant(response.content, metadata)
         yield response
+
+
+async def _drain[T](
+    queue: asyncio.Queue[T], work: asyncio.Future[Any]
+) -> AsyncIterator[T]:
+    """Yield what ``queue`` receives until ``work`` is done, then the rest."""
+    while not work.done():
+        getter = asyncio.ensure_future(queue.get())
+        await asyncio.wait({getter, work}, return_when=asyncio.FIRST_COMPLETED)
+        if getter.done():
+            yield getter.result()
+        else:
+            getter.cancel()
+    while not queue.empty():
+        yield queue.get_nowait()
 
 
 def _final_call(spec: AgentSpec, calls: list[ContentBlock]) -> ContentBlock | None:

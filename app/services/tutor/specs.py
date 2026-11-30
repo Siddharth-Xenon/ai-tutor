@@ -6,7 +6,7 @@ from app.services.agent.tool import ToolRegistry
 from app.services.tutor.quiz import ASK_QUIZ
 from app.utils.prompts import load_prompt
 
-__all__ = ["load_prompt", "tutor_spec"]
+__all__ = ["load_prompt", "researcher_spec", "tutor_spec"]
 
 
 WEB_SEARCH: dict[str, str] = {"type": "web_search_20260209", "name": "web_search"}
@@ -24,4 +24,19 @@ def tutor_spec(settings: Settings, tools: ToolRegistry) -> AgentSpec:
         tools=tools,
         server_tools=(WEB_SEARCH,),
         pause_tool=ASK_QUIZ,
+    )
+
+
+def researcher_spec(settings: Settings, tools: ToolRegistry) -> AgentSpec:
+    """One level deep: ``tools`` holds ``search_sources`` and nothing that
+    delegates, pauses or records Mastery."""
+    return AgentSpec(
+        name="researcher",
+        system=load_prompt("researcher"),
+        model=settings.researcher_model,
+        effort=settings.researcher_effort,
+        max_tokens=settings.researcher_max_tokens,
+        max_tool_rounds=settings.subagent_max_tool_rounds,
+        tools=tools,
+        server_tools=(WEB_SEARCH,),
     )

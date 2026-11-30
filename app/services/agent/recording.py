@@ -49,8 +49,9 @@ def run_key(messages: Sequence[ApiMessage]) -> RunKey:
     return replies, tuple(told)
 
 
-def replies(messages: Sequence[ApiMessage]) -> str:
-    """The run's replies so far, canonically: playback sends them unchanged."""
+def prior_replies_key(messages: Sequence[ApiMessage]) -> str:
+    """The run's replies so far as one canonical string, to match a
+    recorded reply against: playback sends them unchanged."""
     return canonical([m["content"] for m in messages if m["role"] == "assistant"])
 
 
@@ -60,8 +61,8 @@ def canonical(value: Any) -> str:
 
 @dataclass(frozen=True, slots=True)
 class _Reply:
-    after: str
-    """The replies before this one in its run (``replies``)."""
+    prior_replies: str
+    """The replies before this one in its run (``prior_replies_key``)."""
     response: ModelResponse
 
 
@@ -101,7 +102,7 @@ class Recording:
                     usage=dict(request.get("usage") or {}),
                 )
                 self.responses[run_key(before)].append(
-                    _Reply(replies(before), response)
+                    _Reply(prior_replies_key(before), response)
                 )
             for block in content:
                 if block.get("type") == "tool_use":
@@ -123,8 +124,8 @@ class Recording:
             raise RecordingExhaustedError(
                 "The recording holds no further response for this run."
             )
-        so_far = replies(request.messages)
-        same_run = (r.response for r in recorded if r.after == so_far)
+        prior = prior_replies_key(request.messages)
+        same_run = (r.response for r in recorded if r.prior_replies == prior)
         return next(same_run, recorded[0].response)
 
     def tool_result(self, name: str, tool_input: Any) -> list[ContentBlock] | None:

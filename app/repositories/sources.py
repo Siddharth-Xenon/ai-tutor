@@ -73,7 +73,7 @@ class SourceRepository:
         )
         return result.scalars().all()
 
-    async def ready_sources_chunked_by_other_than(
+    async def ready_sources_with_outdated_chunks(
         self, chunker_version: str
     ) -> Sequence[Source]:
         """``ready`` Sources with any Chunk not cut by ``chunker_version``."""

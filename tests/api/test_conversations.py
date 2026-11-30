@@ -18,7 +18,7 @@ async def test_reply_streams_as_text_deltas_and_ends_with_turn_end(
     events = parse_sse(await send(client, conversation["id"], "What is a closure?"))
 
     names = [name for name, _ in events]
-    assert names == ["text_delta"] * 3 + ["thinking_summary", "turn_end"]
+    assert names == ["text_delta"] * 3 + ["usage", "thinking_summary", "turn_end"]
     assert "".join(d["text"] for n, d in events if n == "text_delta") == (
         "A **closure** captures variables."
     )

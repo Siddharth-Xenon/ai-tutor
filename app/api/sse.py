@@ -16,6 +16,7 @@ from app.schemas.events import (
     ToolCallPayload,
     ToolResultPayload,
     TurnEndPayload,
+    UsagePayload,
 )
 from app.services.agent.events import (
     ErrorEvent,
@@ -29,6 +30,7 @@ from app.services.agent.events import (
     ToolCallEvent,
     ToolResultEvent,
     TurnEndEvent,
+    UsageEvent,
 )
 from app.services.tutor.quiz import QuizPendingEvent
 from app.services.tutor.turn import TutorEvent
@@ -61,6 +63,15 @@ def _payload(event: TutorEvent) -> BaseModel:
             return NoticePayload(run_id=run_id, kind=kind, message=message)
         case TurnEndEvent(stop_reason=stop_reason, run_id=run_id):
             return TurnEndPayload(run_id=run_id, stop_reason=stop_reason)
+        case UsageEvent() as usage:
+            return UsagePayload(
+                run_id=usage.run_id,
+                model=usage.model,
+                usage=usage.usage,
+                time_to_first_token_ms=usage.time_to_first_token_ms,
+                total_ms=usage.total_ms,
+                cost_usd=usage.cost_usd,
+            )
         case ErrorEvent(message=message, run_id=run_id):
             return ErrorPayload(run_id=run_id, message=message)
         case SubagentStartEvent(run_id=run_id, agent=agent, parent_tool_use_id=parent):

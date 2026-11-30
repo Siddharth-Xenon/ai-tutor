@@ -53,6 +53,22 @@ class PendingQuizOut(BaseModel):
     quiz: dict[str, Any]
 
 
+class UsageTotalsOut(BaseModel):
+    """Sums over a run's requests. ``total_ms`` is model time summed;
+    ``time_to_first_token_ms`` is the first request's."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    input_tokens: int
+    cache_read_input_tokens: int
+    cache_creation_input_tokens: int
+    output_tokens: int
+    time_to_first_token_ms: int
+    total_ms: int
+    cost_usd: float | None
+    requests: int
+
+
 class AgentRunOut(BaseModel):
     """A Subagent run, nested in the Trace under ``parent_tool_use_id``."""
 
@@ -68,6 +84,8 @@ class AgentRunOut(BaseModel):
     cost_usd: float | None
     started_at: datetime
     total_ms: int | None
+    requests: list[RequestMetadataOut]
+    totals: UsageTotalsOut
 
 
 class ConversationDetailOut(ConversationOut):

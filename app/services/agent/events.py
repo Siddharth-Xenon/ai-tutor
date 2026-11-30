@@ -66,6 +66,22 @@ class NoticeEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class UsageEvent:
+    """What one model request used, sent once its response is stored.
+
+    ``cost_usd`` is ``None`` when the model has no price in config.
+    """
+
+    model: str
+    usage: dict[str, int]
+    time_to_first_token_ms: int
+    total_ms: int
+    cost_usd: float | None
+    run_id: str | None = None
+    name: str = "usage"
+
+
+@dataclass(frozen=True, slots=True)
 class TurnEndEvent:
     stop_reason: str | None
     run_id: str | None = None
@@ -123,6 +139,7 @@ type RunEvent = (
     | ToolResultEvent
     | ServerToolEvent
     | NoticeEvent
+    | UsageEvent
     | TurnEndEvent
     | ErrorEvent
     | PausedEvent

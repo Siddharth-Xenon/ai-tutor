@@ -13,7 +13,12 @@ from app.models.conversation import Conversation, Message
 from app.repositories.agent_runs import AgentRunRepository
 from app.repositories.conversations import ConversationRepository
 from app.repositories.quizzes import PendingQuizRepository
-from app.services.agent.usage import RequestMetadata
+from app.services.agent.usage import (
+    RequestMetadata,
+    UsageTotals,
+    from_json,
+    totals,
+)
 from app.services.tutor.quiz import redact, redact_messages
 
 NEW_TITLE = "New conversation"
@@ -74,9 +79,12 @@ class AgentRunView:
     cost_usd: float | None
     started_at: datetime
     total_ms: int | None
+    requests: list[RequestMetadata]
+    totals: UsageTotals
 
     @classmethod
     def of(cls, row: AgentRun) -> AgentRunView:
+        requests = [from_json(m["request"]) for m in row.messages if m.get("request")]
         return cls(
             row.id,
             row.parent_tool_use_id,
@@ -88,6 +96,8 @@ class AgentRunView:
             row.cost_usd,
             row.started_at,
             row.total_ms,
+            requests,
+            totals(requests),
         )
 
 

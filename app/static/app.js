@@ -28,6 +28,7 @@ const NOTICES = {
   max_tokens: "The reply was cut off because it reached the length limit.",
   refusal: "The model declined to continue this reply.",
   tool_round_cap: "The reply stopped after reaching the tool step limit.",
+  stopped: "Stopped.",
 };
 const short = (value) => (typeof value === "string" ? value : JSON.stringify(value));
 
@@ -148,22 +149,36 @@ async function* readEvents(response) {
   }
 }
 
-form.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const text = input.value.trim();
-  if (!text) return;
-  if (!currentId) await newConversation();
-  input.value = "";
-  form.querySelector("button").disabled = true;
-  addMessage("user", text);
+// Stop aborts the request; the server treats that as a disconnect and cancels
+// the run. A failed request offers Retry, which re-runs from stored history.
+const sendButton = document.getElementById("send");
+const stopButton = document.getElementById("stop");
+let controller = null;
+stopButton.onclick = () => controller?.abort();
+
+function showRetry(afterEl) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "retry";
+  button.textContent = "Retry";
+  button.onclick = () => { button.remove(); streamReply(`${api}/${currentId}/retry`, null); };
+  afterEl.after(button);
+}
+
+async function streamReply(url, body) {
+  sendButton.disabled = true;
+  stopButton.hidden = false;
+  controller = new AbortController();
   const reply = addMessage("assistant", "");
   let replyText = "";
+  let failed = null;
   const trace = createTrace(reply);
   try {
-    const response = await fetch(`${api}/${currentId}/messages`, {
+    const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
+      body: body === null ? undefined : JSON.stringify(body),
+      signal: controller.signal,
     });
     if (!response.ok) throw new Error((await response.json()).error?.message ?? "Request failed");
     for await (const event of readEvents(response)) {
@@ -180,16 +195,30 @@ form.addEventListener("submit", async (e) => {
       } else if (event.name === "notice") {
         trace.add({ kind: "notice", notice: event.data.kind });
       } else if (event.name === "error") {
-        addMessage("error", event.data.message);
+        failed = addMessage("error", event.data.message);
       }
     }
   } catch (err) {
-    addMessage("error", err.message);
+    if (err.name === "AbortError") trace.add({ kind: "notice", notice: "stopped" });
+    else failed = addMessage("error", err.message);
   } finally {
     trace.finish();
-    form.querySelector("button").disabled = false;
+    if (failed) showRetry(failed);
+    controller = null;
+    stopButton.hidden = true;
+    sendButton.disabled = false;
     await loadList();
   }
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  if (!currentId) await newConversation();
+  input.value = "";
+  addMessage("user", text);
+  await streamReply(`${api}/${currentId}/messages`, { text });
 });
 
 input.addEventListener("keydown", (e) => {

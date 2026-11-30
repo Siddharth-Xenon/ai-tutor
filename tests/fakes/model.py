@@ -1,5 +1,6 @@
 """Scripted fake ``ModelClient``: streams pre-set responses in order."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -41,6 +42,8 @@ class ScriptedReply:
     error: Exception | None = None
     tool_calls: list[ToolCall] = field(default_factory=list[ToolCall])
     thinking: str = "Plan the reply."
+    hold: asyncio.Event | None = None
+    """When set: stream the first chunk, set this event, then never finish."""
 
 
 class ScriptedModelClient:
@@ -64,6 +67,9 @@ class ScriptedModelClient:
         step = max(1, -(-len(reply.text) // reply.chunks))
         for start in range(0, len(reply.text), step):
             yield TextDelta(reply.text[start : start + step])
+            if reply.hold is not None:
+                reply.hold.set()
+                await asyncio.Event().wait()
         content: list[ContentBlock] = [
             {"type": "thinking", "thinking": reply.thinking, "signature": "x"},
         ]

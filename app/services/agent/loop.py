@@ -8,7 +8,7 @@ Stop reasons:
 - ``max_tokens`` and ``refusal``: end with a notice; no tool in that response
   runs (tail repair answers them on the next run).
 - ``pause_turn``: a server tool paused the turn; send again with no extra
-  message and the reply continues.
+  message and the reply continues. Each continuation counts as a tool round.
 
 A call to ``spec.pause_tool`` pauses the run: the other calls in that
 response run and their results are held, not sent; the sink stores the pause
@@ -170,6 +170,14 @@ class AgentLoop:
 
             stop = response.stop_reason
             if stop == "pause_turn":
+                # Each continuation counts toward the tool-round cap, so a model
+                # that keeps pausing cannot spend tokens without limit. A capped
+                # pause stays the tail, which Retry resumes.
+                rounds += 1
+                if rounds >= spec.max_tool_rounds:
+                    yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"])
+                    yield TurnEndEvent(stop)
+                    return
                 continue  # the paused response is the last message; resend it
             if stop in ("max_tokens", "refusal"):
                 yield NoticeEvent(stop, NOTICES[stop])

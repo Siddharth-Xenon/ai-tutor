@@ -40,6 +40,17 @@ class ConversationRepository:
         )
         return result.scalars().all()
 
+    async def last_message_with_role(
+        self, conversation_id: str, role: str
+    ) -> Message | None:
+        result = await self._session.execute(
+            select(Message)
+            .where(Message.conversation_id == conversation_id, Message.role == role)
+            .order_by(Message.id.desc())
+            .limit(1)
+        )
+        return result.scalars().first()
+
     async def has_messages(self, conversation_id: str) -> bool:
         result = await self._session.execute(
             select(Message.id).where(Message.conversation_id == conversation_id)

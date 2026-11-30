@@ -23,6 +23,7 @@ from app.services.agent.calls import AgentRunStore
 from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
+    RunStatus,
     SubagentEndEvent,
     SubagentEvent,
     SubagentStartEvent,
@@ -81,7 +82,7 @@ class SubagentRunner:
         history: list[dict[str, Any]] = [
             {"role": "user", "content": [{"type": "text", "text": brief}]}
         ]
-        status = "completed"
+        status: RunStatus = "completed"
         result: Any = None
         try:
             await store.add_message(run_id, "user", history[0]["content"], None)

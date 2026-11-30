@@ -40,6 +40,7 @@ from app.repositories.sources import SourceRepository
 from app.services.agent.events import (
     NoticeEvent,
     PausedEvent,
+    RunStatus,
     SubagentEndEvent,
     SubagentEvent,
     ToolCallEvent,
@@ -435,6 +436,6 @@ class _AgentRunStore:
                 metadata.cost_usd if metadata else None,
             )
 
-    async def finish(self, run_id: str, status: str) -> None:
+    async def finish(self, run_id: str, status: RunStatus) -> None:
         async with self._database.unit_of_work() as session:
             await AgentRunRepository(session).finish(run_id, status)

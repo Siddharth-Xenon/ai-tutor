@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.core.ports import ContentBlock, SpanKind
 from app.services.agent.calls import AgentRunStore, current_call
-from app.services.agent.events import SubagentEndEvent
+from app.services.agent.events import RunStatus, SubagentEndEvent
 from app.services.agent.spec import AgentSpec
 from app.services.agent.subagent import SubagentRunner
 from app.services.agent.tool import BlockResult, ToolError
@@ -80,7 +80,7 @@ class _Recorder:
                     )
         await self._store.add_message(run_id, role, content, metadata)
 
-    async def finish(self, run_id: str, status: str) -> None:
+    async def finish(self, run_id: str, status: RunStatus) -> None:
         await self._store.finish(run_id, status)
 
 
@@ -147,7 +147,7 @@ class Research:
             raise RuntimeError("research must run inside an agent loop with a store")
         recorder = _Recorder(call.runs)
         brief = research_brief(tool_input.question, tool_input.focus)
-        status = "failed"
+        status: RunStatus = "failed"
         async for event in self._runner.run(
             self._spec, brief, call.tool_use_id, recorder
         ):

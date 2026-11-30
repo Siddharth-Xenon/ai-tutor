@@ -57,6 +57,7 @@ from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
     PausedEvent,
+    RunStatus,
     ServerToolEvent,
     SubagentEvent,
     TextDeltaEvent,
@@ -82,7 +83,7 @@ class Notice:
     """Why a run ended early: the text the User sees and the run status."""
 
     text: str
-    run_status: str
+    run_status: RunStatus
     """What a Subagent run that ends on this notice is stored as."""
 
 

@@ -13,6 +13,7 @@ from app.core.exceptions import ExtractionError
 from app.main import create_app, prepare
 from tests.fakes.extractor import FakeExtractor, fake_document
 from tests.fakes.model import ScriptedModelClient
+from tests.fakes.vectors import FakeEmbedder, FakeVectorStore
 
 LECTURE = fake_document(
     ["# Closures\n\nA closure captures variables.", "", "## Scope\n\nLexical."]
@@ -38,7 +39,11 @@ async def container(
     settings: Settings, extractor: FakeExtractor
 ) -> AsyncIterator[Container]:
     built = build_container(
-        settings, model_client=ScriptedModelClient(), extractor=extractor
+        settings,
+        model_client=ScriptedModelClient(),
+        extractor=extractor,
+        embedder=FakeEmbedder(),
+        vector_store=FakeVectorStore(),
     )
     await prepare(built)
     yield built

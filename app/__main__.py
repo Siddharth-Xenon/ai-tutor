@@ -1,10 +1,45 @@
-"""``python -m app`` starts the server on http://127.0.0.1:8000."""
+"""``python -m app`` starts the server on http://127.0.0.1:8000.
+
+``python -m app init`` creates the vector index (safe to rerun);
+``python -m app reindex`` rebuilds Library vectors from SQLite.
+"""
+
+import argparse
+import asyncio
 
 import uvicorn
 
+from app.core.config import get_settings
+from app.core.container import build_container
+
+
+async def _init() -> None:
+    container = build_container(get_settings())
+    await container.reindex.init()
+    print("Vector index ready.")
+
+
+async def _reindex() -> None:
+    container = build_container(get_settings())
+    await container.database.create_all()
+    report = await container.reindex.run()
+    await container.database.dispose()
+    print(
+        f"Embedded {report.embedded}, skipped {report.skipped} unchanged, "
+        f"deleted {report.deleted} orphaned."
+    )
+
 
 def main() -> None:
-    uvicorn.run("app.main:create_app", factory=True, host="127.0.0.1", port=8000)
+    parser = argparse.ArgumentParser(prog="python -m app")
+    parser.add_argument("command", nargs="?", choices=["serve", "init", "reindex"])
+    command = parser.parse_args().command or "serve"
+    if command == "init":
+        asyncio.run(_init())
+    elif command == "reindex":
+        asyncio.run(_reindex())
+    else:
+        uvicorn.run("app.main:create_app", factory=True, host="127.0.0.1", port=8000)
 
 
 if __name__ == "__main__":

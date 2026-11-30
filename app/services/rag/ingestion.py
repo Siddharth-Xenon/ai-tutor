@@ -11,8 +11,9 @@ Lifecycle of a Source: ``processing`` -> ``ready`` | ``failed``.
 - ``fail_interrupted`` runs on startup: nothing is ingesting yet, so any
   Source still ``processing`` was cut off by a restart.
 
-A Source becomes ``ready`` here once its chunks are stored; ticket 15 moves
-that point to "vectors are queryable" (ADR-0004).
+A Source becomes ``ready`` only once its chunks are stored, embedded and
+queryable in the Library's vector index (ADR-0004). Vectors left by an
+earlier attempt's chunks are deleted first.
 """
 
 import asyncio
@@ -29,6 +30,7 @@ from app.core.ports import Extractor
 from app.models.source import Chunk, Source
 from app.repositories.sources import SourceRepository
 from app.services.rag.chunker import chunk_pages
+from app.services.rag.indexing import LibraryIndex
 
 logger = logging.getLogger(__name__)
 
@@ -72,9 +74,14 @@ class Upload:
 
 class IngestionService:
     def __init__(
-        self, database: Database, extractor: Extractor, upload_dir: str
+        self,
+        database: Database,
+        extractor: Extractor,
+        library: LibraryIndex,
+        upload_dir: str,
     ) -> None:
         self._database = database
+        self._library = library
         self._extractor = extractor
         self._upload_dir = Path(upload_dir)
 
@@ -137,24 +144,34 @@ class IngestionService:
             row = await repository.get(source_id)
             if row is None:
                 raise SourceNotFoundError(source_id)
-            await repository.replace_chunks(
-                source_id,
-                [
-                    Chunk(
-                        source_id=source_id,
-                        ordinal=i,
-                        page=d.page,
-                        heading_path=d.heading_path,
-                        text=d.text,
-                        token_count=d.token_count,
-                        content_hash=d.content_hash,
-                        chunker_version=d.chunker_version,
-                    )
-                    for i, d in enumerate(drafts)
-                ],
-            )
-            row.status, row.error = "ready", None
+            previous = [str(i) for i in await repository.chunk_ids(source_id)]
+            chunks = [
+                Chunk(
+                    source_id=source_id,
+                    ordinal=i,
+                    page=d.page,
+                    heading_path=d.heading_path,
+                    text=d.text,
+                    token_count=d.token_count,
+                    content_hash=d.content_hash,
+                    chunker_version=d.chunker_version,
+                )
+                for i, d in enumerate(drafts)
+            ]
+            await repository.replace_chunks(source_id, chunks)
             row.page_count, row.skipped_pages = len(pages), skipped
+
+        # Network work runs outside any transaction; the Source stays
+        # ``processing`` until its vectors are queryable.
+        if previous:
+            await self._library.remove(previous)
+        await self._library.index(chunks)
+
+        async with self._database.unit_of_work() as session:
+            row = await SourceRepository(session).get(source_id)
+            if row is None:
+                raise SourceNotFoundError(source_id)
+            row.status, row.error = "ready", None
 
     async def _fail(
         self, source_id: str, reason: str, *, page_count: int | None = None

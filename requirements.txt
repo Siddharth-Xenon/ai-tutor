@@ -9,3 +9,5 @@ pydantic-settings==2.16.3
 python-multipart==0.0.34
 pymupdf==2.2
 pymupdf4llm==2.2
+openai==3.60.0
+httpx==0.29.0

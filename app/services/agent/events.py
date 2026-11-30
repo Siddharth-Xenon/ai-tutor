@@ -94,6 +94,28 @@ class PausedEvent:
     name: str = "paused"
 
 
+@dataclass(frozen=True, slots=True)
+class SubagentStartEvent:
+    """A Subagent run started under the call ``parent_tool_use_id``."""
+
+    run_id: str
+    agent: str
+    parent_tool_use_id: str
+    name: str = "subagent_start"
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentEndEvent:
+    """A Subagent run ended. ``status`` is ``completed``, ``failed``,
+    ``refused`` or ``capped``. ``result`` is the final tool's input (or
+    ``None``); it stays on the server."""
+
+    run_id: str
+    status: str
+    result: Any = None
+    name: str = "subagent_end"
+
+
 type RunEvent = (
     TextDeltaEvent
     | ThinkingSummaryEvent
@@ -105,3 +127,6 @@ type RunEvent = (
     | ErrorEvent
     | PausedEvent
 )
+
+type SubagentEvent = RunEvent | SubagentStartEvent | SubagentEndEvent
+"""What a Subagent run streams: its start, its tagged loop events, its end."""

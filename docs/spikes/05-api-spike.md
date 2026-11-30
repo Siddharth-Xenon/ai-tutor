@@ -37,6 +37,24 @@ loop ending when it is called), and validate the input with Pydantic. Whether
 DeepSeek honours a forced `tool_choice` with thinking on is for ticket 11 to
 confirm. If the provider is switched back to Anthropic, re-run this probe.
 
+### Q2c. Forced `tool_choice` with thinking on (ticket 11, 2026-11-30)
+
+**Answer: yes, on DeepSeek.** One request per row against `deepseek-v4-pro`
+with a single `submit_grade` tool and a short grading prompt:
+
+| `tool_choice` | Thinking | Result |
+|---|---|---|
+| `{"type": "tool", "name": "submit_grade"}` | adaptive, effort `medium` | `200`, `stop_reason=tool_use`, blocks `[thinking, tool_use]`, schema-shaped input |
+| `{"type": "any"}` | adaptive, effort `medium` | same |
+| `{"type": "auto"}` | adaptive, effort `medium` | same (the model chose the tool unforced) |
+| `{"type": "tool", ...}` | off | `[thinking, tool_use]`: DeepSeek still thinks |
+
+Consequence: the Grader forces `submit_grade` (`GRADER_FORCE_TOOL=true`, the
+default) and the loop ends on its first valid call. Anthropic's API rejects a
+forced `tool_choice` with thinking on, so set `GRADER_FORCE_TOOL=false` when
+pointing at Claude; the prompt still demands the call, and a run that ends
+without a valid one is a failed Grader (answer left ungraded).
+
 ## Q3. Pinecone hosted rerankers
 
 No Pinecone key exists in `.env`, so this was **not** checked with real calls;

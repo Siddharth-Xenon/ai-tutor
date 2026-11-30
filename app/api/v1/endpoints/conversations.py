@@ -85,13 +85,14 @@ async def answer_quiz(
 ) -> StreamingResponse:
     """Answer or skip the pending Quiz, then stream the resumed reply.
 
-    Grading happens before the stream opens: no pending Quiz with that id is a
-    409, an option that does not exist a 422, and either leaves the Quiz
-    pending.
+    Answers are checked before the stream opens: no pending Quiz with that id
+    is a 409, an option that does not exist or free text where none is
+    allowed a 422, and either leaves the Quiz pending. Free-text answers are
+    graded by Grader runs streamed first.
     """
-    options = None if body.skipped else [a.option for a in body.answers]
+    answers = None if body.skipped else [a.value for a in body.answers]
     return _event_stream(
-        await turn.answer_quiz(conversation_id, body.tool_use_id, options)
+        await turn.answer_quiz(conversation_id, body.tool_use_id, answers)
     )
 
 

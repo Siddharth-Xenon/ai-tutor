@@ -9,6 +9,8 @@ from app.schemas.events import (
     NoticePayload,
     QuizPendingPayload,
     ServerToolPayload,
+    SubagentEndPayload,
+    SubagentStartPayload,
     TextDeltaPayload,
     ThinkingSummaryPayload,
     ToolCallPayload,
@@ -20,6 +22,8 @@ from app.services.agent.events import (
     NoticeEvent,
     PausedEvent,
     ServerToolEvent,
+    SubagentEndEvent,
+    SubagentStartEvent,
     TextDeltaEvent,
     ThinkingSummaryEvent,
     ToolCallEvent,
@@ -59,6 +63,13 @@ def _payload(event: TutorEvent) -> BaseModel:
             return TurnEndPayload(run_id=run_id, stop_reason=stop_reason)
         case ErrorEvent(message=message, run_id=run_id):
             return ErrorPayload(run_id=run_id, message=message)
+        case SubagentStartEvent(run_id=run_id, agent=agent, parent_tool_use_id=parent):
+            return SubagentStartPayload(
+                run_id=run_id, agent=agent, parent_tool_use_id=parent
+            )
+        case SubagentEndEvent(run_id=run_id, status=status):
+            # The result stays on the server; the Tutor gets it via the Quiz.
+            return SubagentEndPayload(run_id=run_id, status=status)
         case PausedEvent():
             # The Tutor maps its pause to QuizPendingEvent, redacted, first.
             raise ValueError("A raw pause must not reach the browser")

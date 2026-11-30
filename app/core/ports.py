@@ -32,7 +32,10 @@ class ModelRequest:
     messages: Sequence[ApiMessage]
     max_tokens: int
     tools: Sequence[dict[str, Any]] = ()
-    """Tool definitions, sent as given. Never paired with ``tool_choice``."""
+    """Tool definitions, sent as given."""
+    tool_choice: dict[str, Any] | None = None
+    """Sent as given when set. Only Subagents that answer through a final tool
+    force it (spike 05: DeepSeek honours a forced tool with thinking on)."""
 
 
 @dataclass(frozen=True, slots=True)

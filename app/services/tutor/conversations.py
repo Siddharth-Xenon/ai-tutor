@@ -8,7 +8,9 @@ from typing import Any
 
 from app.core.database import Database
 from app.core.exceptions import ConversationNotFoundError
+from app.models.agent_run import AgentRun
 from app.models.conversation import Conversation, Message
+from app.repositories.agent_runs import AgentRunRepository
 from app.repositories.conversations import ConversationRepository
 from app.repositories.quizzes import PendingQuizRepository
 from app.services.agent.usage import RequestMetadata
@@ -61,12 +63,42 @@ class StoredMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentRunView:
+    id: str
+    parent_tool_use_id: str
+    agent: str
+    model: str
+    status: str
+    messages: list[dict[str, Any]]
+    usage: dict[str, int]
+    cost_usd: float | None
+    started_at: datetime
+    total_ms: int | None
+
+    @classmethod
+    def of(cls, row: AgentRun) -> AgentRunView:
+        return cls(
+            row.id,
+            row.parent_tool_use_id,
+            row.agent,
+            row.model,
+            row.status,
+            row.messages,
+            row.usage,
+            row.cost_usd,
+            row.started_at,
+            row.total_ms,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class ConversationDetail:
     id: str
     title: str
     created_at: datetime
     messages: Sequence[StoredMessage]
     pending_quiz: PendingQuizView | None
+    agent_runs: Sequence[AgentRunView]
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,10 +135,16 @@ class ConversationService:
             messages = [
                 StoredMessage.of(m) for m in await repository.messages(conversation_id)
             ]
+            runs = [
+                AgentRunView.of(r)
+                for r in await AgentRunRepository(session).for_conversation(
+                    conversation_id
+                )
+            ]
             pending = await PendingQuizRepository(session).get(conversation_id)
             if pending is None:
                 return ConversationDetail(
-                    row.id, row.title, row.created_at, messages, None
+                    row.id, row.title, row.created_at, messages, None, runs
                 )
             # While the Quiz waits, its answer key stays on the server.
             contents = redact_messages(
@@ -116,4 +154,6 @@ class ConversationService:
                 replace(m, content=c) for m, c in zip(messages, contents, strict=True)
             ]
             view = PendingQuizView(pending.tool_use_id, redact(pending.quiz))
-            return ConversationDetail(row.id, row.title, row.created_at, messages, view)
+            return ConversationDetail(
+                row.id, row.title, row.created_at, messages, view, runs
+            )

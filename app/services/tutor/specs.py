@@ -1,21 +1,12 @@
 """The Tutor's prompt and AgentSpec."""
 
-from functools import cache
-from pathlib import Path
-
 from app.core.config import Settings
 from app.services.agent.spec import AgentSpec
 from app.services.agent.tool import ToolRegistry
 from app.services.tutor.quiz import ASK_QUIZ
+from app.utils.prompts import load_prompt
 
-_PROMPTS = Path(__file__).resolve().parents[2] / "prompts"
-
-
-@cache
-def load_prompt(name: str) -> str:
-    """Read ``app/prompts/<name>.md`` once. The text must stay byte-stable so
-    the cached system prompt keeps hitting."""
-    return (_PROMPTS / f"{name}.md").read_text(encoding="utf-8")
+__all__ = ["load_prompt", "tutor_spec"]
 
 
 WEB_SEARCH: dict[str, str] = {"type": "web_search_20260209", "name": "web_search"}

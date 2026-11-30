@@ -1,8 +1,10 @@
-"""The Quiz: ``ask_quiz``, its redaction while pending, and option grading.
+"""The Quiz: ``ask_quiz``, its redaction while pending, and grading.
 
 The Tutor writes the Quiz, answer key included; the app grades it (ADR-0006).
-An option answer is compared with the answer key, with no model call. The
-answer key never leaves the server while the Quiz is pending.
+An option answer is compared with the answer key, with no model call; a
+free-text answer gets a Grader verdict (``None`` when the Grader failed,
+which leaves it ``graded: false`` with no Learning Event). The answer key
+never leaves the server while the Quiz is pending.
 """
 
 import json
@@ -18,7 +20,14 @@ from app.models.quiz import PendingQuiz
 from app.repositories.concepts import ConceptRepository
 from app.repositories.conversations import ConversationRepository
 from app.repositories.quizzes import PendingQuizRepository
+from app.services.learning.concepts import concept_key
+from app.services.learning.grader import GradeVerdict, grading_brief
 from app.services.learning.mastery import record_answer
+
+type QuizAnswer = int | str
+"""An option index, or a free-text answer."""
+
+UNGRADED = "Couldn't grade this answer"
 
 ASK_QUIZ = "ask_quiz"
 SECRET_FIELDS = ("correct_index", "reference_answer")
@@ -117,25 +126,63 @@ class QuizPendingEvent:
     name: str = "quiz_pending"
 
 
+def free_text_briefs(quiz: AskQuizInput, answers: list[QuizAnswer]) -> dict[int, str]:
+    """The Grader brief for each free-text answer, by question index."""
+    return {
+        i: grading_brief(quiz.concept, q.prompt, q.reference_answer or "", a)
+        for i, (q, a) in enumerate(zip(quiz.questions, answers, strict=True))
+        if isinstance(a, str)
+    }
+
+
+def check_answers(quiz: AskQuizInput, answers: list[QuizAnswer]) -> None:
+    """Raise ``InvalidQuizAnswerError`` when the answers don't fit the Quiz."""
+    if len(answers) != len(quiz.questions):
+        raise InvalidQuizAnswerError(
+            f"Expected {len(quiz.questions)} answers, got {len(answers)}."
+        )
+    for number, (question, answer) in enumerate(
+        zip(quiz.questions, answers, strict=True), start=1
+    ):
+        if isinstance(answer, str):
+            if not question.allow_free_text:
+                raise InvalidQuizAnswerError(
+                    f"Question {number} does not take a free-text answer."
+                )
+        elif not 0 <= answer < len(question.options):
+            raise InvalidQuizAnswerError(f"Question {number} has no option {answer}.")
+
+
 async def resolve_quiz(
-    session: AsyncSession, pending: PendingQuiz, options: list[int] | None
+    session: AsyncSession,
+    pending: PendingQuiz,
+    answers: list[QuizAnswer] | None,
+    verdicts: dict[int, GradeVerdict | None] | None = None,
 ) -> dict[str, Any]:
-    """Grade the answers (``None`` = skipped), store the resume message and
-    clear the pending Quiz, all in the caller's Unit of Work. Returns the
-    Quiz result the Tutor gets.
+    """Grade the answers (``None`` = skipped) with the Grader ``verdicts`` for
+    the free-text ones, store the resume message and clear the pending Quiz,
+    all in the caller's Unit of Work. Returns the Quiz result the Tutor gets.
 
     Raises ``InvalidQuizAnswerError`` before writing anything when the
     answers don't fit the Quiz.
     """
     quiz = AskQuizInput.model_validate(pending.quiz)
-    if options is None:
+    if answers is None:
         result: dict[str, Any] = {"skipped": True}
     else:
-        _check(quiz, options)
+        check_answers(quiz, answers)
         concepts = ConceptRepository(session)
         graded: list[dict[str, Any]] = []
-        for question, option in zip(quiz.questions, options, strict=True):
-            correct = option == question.correct_index
+        for index, (question, answer) in enumerate(
+            zip(quiz.questions, answers, strict=True)
+        ):
+            if isinstance(answer, str):
+                verdict = (verdicts or {}).get(index)
+                graded.append(
+                    await _free_text(concepts, quiz, pending, answer, verdict)
+                )
+                continue
+            correct = answer == question.correct_index
             mastery = await record_answer(
                 concepts,
                 quiz.concept,
@@ -145,7 +192,7 @@ async def resolve_quiz(
             )
             graded.append(
                 {
-                    "answer": question.options[option],
+                    "answer": question.options[answer],
                     "graded": True,
                     "correct": correct,
                     "misconception": None,
@@ -166,16 +213,39 @@ async def resolve_quiz(
     return result
 
 
-def _check(quiz: AskQuizInput, options: list[int]) -> None:
-    if len(options) != len(quiz.questions):
-        raise InvalidQuizAnswerError(
-            f"Expected {len(quiz.questions)} answers, got {len(options)}."
-        )
-    for number, (question, option) in enumerate(
-        zip(quiz.questions, options, strict=True), start=1
-    ):
-        if not 0 <= option < len(question.options):
-            raise InvalidQuizAnswerError(f"Question {number} has no option {option}.")
+async def _free_text(
+    concepts: ConceptRepository,
+    quiz: AskQuizInput,
+    pending: PendingQuiz,
+    answer: str,
+    verdict: GradeVerdict | None,
+) -> dict[str, Any]:
+    if verdict is None:
+        concept = await concepts.get(concept_key(quiz.concept))
+        return {
+            "answer": answer,
+            "graded": False,
+            "correct": None,
+            "misconception": None,
+            "feedback": UNGRADED,
+            "mastery": concept.mastery if concept else "unseen",
+        }
+    mastery = await record_answer(
+        concepts,
+        quiz.concept,
+        correct=verdict.correct,
+        origin="grader",
+        tool_use_id=pending.tool_use_id,
+    )
+    return {
+        "answer": answer,
+        "graded": True,
+        "correct": verdict.correct,
+        "misconception": verdict.misconception,
+        "feedback": verdict.feedback,
+        "evidence": [e.model_dump() for e in verdict.evidence],
+        "mastery": mastery,
+    }
 
 
 def _feedback(question: QuizQuestion, correct: bool) -> str:

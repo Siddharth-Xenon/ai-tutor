@@ -25,30 +25,43 @@ from app.core.exceptions import (
     QuizPendingError,
 )
 from app.core.ports import ApiMessage, ContentBlock, ModelClient
+from app.repositories.agent_runs import AgentRunRepository
 from app.repositories.concepts import ConceptRepository
 from app.repositories.conversations import ConversationRepository
 from app.repositories.quizzes import PendingQuizRepository
 from app.services.agent.events import (
     PausedEvent,
-    RunEvent,
+    SubagentEndEvent,
+    SubagentEvent,
     ToolCallEvent,
     ToolResultEvent,
 )
 from app.services.agent.loop import AgentLoop
 from app.services.agent.repair import tail_repair
 from app.services.agent.spec import AgentSpec
+from app.services.agent.subagent import SubagentRunner, merge
 from app.services.agent.tool import ToolRegistry
 from app.services.agent.usage import RequestMetadata
+from app.services.learning.grader import Grader, GradeVerdict, verdict_of
 from app.services.tutor.context import (
     CONTEXT_ROLE,
     context_snapshot,
     to_api_history,
 )
 from app.services.tutor.conversations import title_from_message
-from app.services.tutor.quiz import ASK_QUIZ, QuizPendingEvent, redact, resolve_quiz
+from app.services.tutor.quiz import (
+    ASK_QUIZ,
+    AskQuizInput,
+    QuizAnswer,
+    QuizPendingEvent,
+    check_answers,
+    free_text_briefs,
+    redact,
+    resolve_quiz,
+)
 from app.services.tutor.specs import tutor_spec
 
-type TutorEvent = RunEvent | QuizPendingEvent
+type TutorEvent = SubagentEvent | QuizPendingEvent
 
 
 class TutorTurn:
@@ -62,6 +75,7 @@ class TutorTurn:
         self._database = database
         self._loop = AgentLoop(model_client, settings.prices)
         self._spec: AgentSpec = tutor_spec(settings, tools)
+        self._grader = Grader(SubagentRunner(self._loop), settings)
         self._context_max_concepts = settings.context_max_concepts
 
     async def start(self, conversation_id: str, text: str) -> AsyncIterator[TutorEvent]:
@@ -83,13 +97,19 @@ class TutorTurn:
         return self._run(conversation_id, history)
 
     async def answer_quiz(
-        self, conversation_id: str, tool_use_id: str, options: list[int] | None
+        self,
+        conversation_id: str,
+        tool_use_id: str,
+        answers: list[QuizAnswer] | None,
     ) -> AsyncIterator[TutorEvent]:
-        """Grade the pending Quiz (``options=None`` skips it) and resume.
+        """Grade the pending Quiz (``answers=None`` skips it) and resume.
 
-        Grades, Learning Events, the resume message and clearing the pending
-        Quiz commit in one Unit of Work, before anything streams; a failure
-        rolls all of it back and leaves the Quiz pending.
+        Answers are checked before anything streams. With no free-text answer,
+        grades, Learning Events, the resume message and clearing the pending
+        Quiz commit in one Unit of Work before the stream opens. Free-text
+        answers first stream their concurrent Grader runs; the same Unit of
+        Work follows once all have ended. A failure or Stop before it commits
+        leaves the Quiz pending.
         """
         async with self._database.unit_of_work() as session:
             repository = ConversationRepository(session)
@@ -98,9 +118,46 @@ class TutorTurn:
             pending = await PendingQuizRepository(session).get(conversation_id)
             if pending is None or pending.tool_use_id != tool_use_id:
                 raise NoPendingQuizError()
-            result = await resolve_quiz(session, pending, options)
+            briefs: dict[int, str] = {}
+            if answers is not None:
+                quiz = AskQuizInput.model_validate(pending.quiz)
+                check_answers(quiz, answers)
+                briefs = free_text_briefs(quiz, answers)
+            if not briefs:
+                result = await resolve_quiz(session, pending, answers)
+                history = await self._history(repository, conversation_id)
+                return self._resume(conversation_id, tool_use_id, result, history)
+        assert answers is not None
+        return self._grade_and_resume(conversation_id, tool_use_id, answers, briefs)
+
+    async def _grade_and_resume(
+        self,
+        conversation_id: str,
+        tool_use_id: str,
+        answers: list[QuizAnswer],
+        briefs: dict[int, str],
+    ) -> AsyncIterator[TutorEvent]:
+        store = _AgentRunStore(self._database, conversation_id)
+        verdicts: dict[int, GradeVerdict | None] = {}
+
+        async def graded(index: int, brief: str) -> AsyncIterator[SubagentEvent]:
+            async for event in self._grader.run(store, tool_use_id, brief):
+                if isinstance(event, SubagentEndEvent):
+                    verdicts[index] = verdict_of(event)
+                yield event
+
+        async for event in merge([graded(i, b) for i, b in briefs.items()]):
+            yield event
+
+        async with self._database.unit_of_work() as session:
+            repository = ConversationRepository(session)
+            pending = await PendingQuizRepository(session).get(conversation_id)
+            if pending is None or pending.tool_use_id != tool_use_id:
+                raise NoPendingQuizError()
+            result = await resolve_quiz(session, pending, answers, verdicts)
             history = await self._history(repository, conversation_id)
-        return self._resume(conversation_id, tool_use_id, result, history)
+        async for event in self._resume(conversation_id, tool_use_id, result, history):
+            yield event
 
     async def _resume(
         self,
@@ -229,3 +286,38 @@ class _ConversationSink:
             await PendingQuizRepository(session).add(
                 self._conversation_id, call["id"], call.get("input") or {}, held
             )
+
+
+class _AgentRunStore:
+    """Stores the agent runs started in one Conversation."""
+
+    def __init__(self, database: Database, conversation_id: str) -> None:
+        self._database = database
+        self._conversation_id = conversation_id
+
+    async def start(
+        self, run_id: str, parent_tool_use_id: str, agent: str, model: str
+    ) -> None:
+        async with self._database.unit_of_work() as session:
+            await AgentRunRepository(session).add(
+                run_id, self._conversation_id, parent_tool_use_id, agent, model
+            )
+
+    async def add_message(
+        self,
+        run_id: str,
+        role: str,
+        content: list[ContentBlock],
+        metadata: RequestMetadata | None,
+    ) -> None:
+        async with self._database.unit_of_work() as session:
+            await AgentRunRepository(session).append_message(
+                run_id,
+                {"role": role, "content": content},
+                metadata.usage if metadata else None,
+                metadata.cost_usd if metadata else None,
+            )
+
+    async def finish(self, run_id: str, status: str) -> None:
+        async with self._database.unit_of_work() as session:
+            await AgentRunRepository(session).finish(run_id, status)

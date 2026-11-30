@@ -41,8 +41,8 @@ class AnthropicModelClient:
             messages=list(request.messages),  # type: ignore[arg-type]
             thinking={"type": "adaptive", "display": "summarized"},
             output_config={"effort": request.effort},  # type: ignore[typeddict-item]
-            # Never with tool_choice: the model chooses every tool call.
             tools=list(request.tools) if request.tools else omit,  # type: ignore[arg-type]
+            tool_choice=request.tool_choice or omit,  # type: ignore[arg-type]
             betas=[FALLBACK_BETA] if self._refusal_fallback else omit,
             fallbacks="default" if self._refusal_fallback else omit,
         ) as stream:

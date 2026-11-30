@@ -56,7 +56,56 @@ function traceLine(item) {
     li.textContent = `${item.is_error ? "Error" : "Result"}: ${short(item.content)}`;
     li.classList.toggle("is-error", item.is_error);
   } else if (item.kind === "notice") li.textContent = `Notice: ${NOTICES[item.notice] ?? item.notice}`;
+  else if (item.kind === "subagent") li.append(item.group.el);
   return li;
+}
+
+// A Subagent run nested under its parent call: its own collapsible list.
+const AGENT_NAMES = { grader: "Grader" };
+function createRunGroup(agent) {
+  const el = document.createElement("details");
+  el.className = "subagent";
+  const summary = document.createElement("summary");
+  const list = document.createElement("ol");
+  el.append(summary, list);
+  let status = "running";
+  let count = 0;
+  const label = () => {
+    summary.textContent = `${AGENT_NAMES[agent] ?? agent} run (${status}, ${count} steps)`;
+  };
+  label();
+  return {
+    el,
+    add(item) { list.appendChild(traceLine(item)); count++; label(); },
+    end(s) { status = s; label(); },
+  };
+}
+
+// Trace items for one stored message's blocks (Tutor and Subagent alike).
+function blockItems(s) {
+  const items = [];
+  for (const b of s.content) {
+    if (b.type === "thinking" && b.thinking) items.push({ kind: "thinking", text: b.thinking });
+    else if (b.type === "server_tool_use") {
+      const result = s.content.find((r) => r.tool_use_id === b.id && r.type.endsWith("_tool_result"));
+      const content = result?.content;
+      const results = Array.isArray(content) ? content.map((h) => ({ url: h.url, title: h.title })) : content?.error_code;
+      items.push({ kind: "server_tool", input: b.input, results });
+    } else if (b.type === "tool_use") items.push({ kind: "tool_call", id: b.id, name: b.name, input: b.input });
+    else if (b.type === "tool_result") items.push({ kind: "tool_result", content: resultContent(b), is_error: !!b.is_error });
+  }
+  const stop = s.request?.stop_reason;
+  if (stop === "max_tokens" || stop === "refusal") items.push({ kind: "notice", notice: stop });
+  return items;
+}
+
+// A stored run: the brief is its first message and is not shown as a step,
+// so the nested list matches what streamed live.
+function storedRunGroup(run) {
+  const group = createRunGroup(run.agent);
+  run.messages.slice(1).forEach((m) => blockItems(m).forEach((item) => group.add(item)));
+  group.end(run.status);
+  return group;
 }
 
 // Returns {add(item), finish()} for one reply; the Trace appears once it has items.
@@ -93,7 +142,7 @@ function resultContent(block) {
 
 // Groups stored messages into turns: a User's text message, then the reply's
 // assistant responses and tool-result messages.
-function renderStored(messages) {
+function renderStored(messages, runs = []) {
   let i = 0;
   while (i < messages.length) {
     const m = messages[i++];
@@ -106,18 +155,13 @@ function renderStored(messages) {
     const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => citedText(s.content)).join(""));
     const trace = createTrace(reply);
     for (const s of steps) {
-      for (const b of s.content) {
-        if (b.type === "thinking" && b.thinking) trace.add({ kind: "thinking", text: b.thinking });
-        else if (b.type === "server_tool_use") {
-          const result = s.content.find((r) => r.tool_use_id === b.id && r.type.endsWith("_tool_result"));
-          const content = result?.content;
-          const results = Array.isArray(content) ? content.map((h) => ({ url: h.url, title: h.title })) : content?.error_code;
-          trace.add({ kind: "server_tool", input: b.input, results });
-        } else if (b.type === "tool_use") trace.add({ kind: "tool_call", name: b.name, input: b.input });
-        else if (b.type === "tool_result") trace.add({ kind: "tool_result", content: resultContent(b), is_error: !!b.is_error });
+      for (const item of blockItems(s)) {
+        trace.add(item);
+        if (item.kind !== "tool_call") continue;
+        for (const run of runs.filter((r) => r.parent_tool_use_id === item.id)) {
+          trace.add({ kind: "subagent", group: storedRunGroup(run) });
+        }
       }
-      const stop = s.request?.stop_reason;
-      if (stop === "max_tokens" || stop === "refusal") trace.add({ kind: "notice", notice: stop });
     }
     if (steps[steps.length - 1].role === "user") trace.add({ kind: "notice", notice: "tool_round_cap" });
     trace.finish();
@@ -140,7 +184,7 @@ async function openConversation(id) {
   currentId = id;
   const conversation = await (await fetch(`${api}/${id}`)).json();
   pane.replaceChildren();
-  renderStored(conversation.messages);
+  renderStored(conversation.messages, conversation.agent_runs);
   showQuiz(conversation.pending_quiz);
   await loadList();
 }
@@ -187,6 +231,18 @@ function showQuiz(pending) {
       return b;
     });
     block.append(...buttons);
+    if (q.allow_free_text) {
+      const text = document.createElement("textarea");
+      text.className = "quiz-text";
+      text.placeholder = "Or answer in your own words";
+      text.oninput = () => {
+        const value = text.value.trim();
+        chosen[qi] = value ? value : null;
+        buttons.forEach((other) => other.classList.remove("chosen"));
+        submit.disabled = chosen.includes(null);
+      };
+      block.append(text);
+    }
     card.append(block);
   });
   const skip = document.createElement("button");
@@ -197,7 +253,9 @@ function showQuiz(pending) {
     lockChat(false);
     streamReply(`${api}/${currentId}/quiz`, { tool_use_id: pending.tool_use_id, ...body });
   };
-  submit.onclick = () => resolve({ answers: chosen.map((option) => ({ option })) });
+  submit.onclick = () => resolve({
+    answers: chosen.map((a) => (typeof a === "string" ? { text: a } : { option: a })),
+  });
   skip.onclick = () => resolve({ skipped: true });
   card.append(submit, skip);
   pane.append(card);
@@ -255,6 +313,7 @@ async function streamReply(url, body) {
   let failed = null;
   let cited = false;
   const trace = createTrace(reply);
+  const runs = new Map();  // run_id -> nested group; tagged events go there
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -264,7 +323,21 @@ async function streamReply(url, body) {
     });
     if (!response.ok) throw new Error((await response.json()).error?.message ?? "Request failed");
     for await (const event of readEvents(response)) {
-      if (event.name === "text_delta") {
+      const run = event.data.run_id ? runs.get(event.data.run_id) : null;
+      if (event.name === "subagent_start") {
+        const group = createRunGroup(event.data.agent);
+        runs.set(event.data.run_id, group);
+        trace.add({ kind: "subagent", group });
+      } else if (event.name === "subagent_end") {
+        run?.end(event.data.status);
+      } else if (run) {
+        const d = event.data;
+        if (event.name === "thinking_summary") run.add({ kind: "thinking", text: d.text });
+        else if (event.name === "tool_call") run.add({ kind: "tool_call", name: d.name, input: d.input });
+        else if (event.name === "tool_result") run.add({ kind: "tool_result", content: d.content, is_error: d.is_error });
+        else if (event.name === "notice") run.add({ kind: "notice", notice: d.kind });
+        else if (event.name === "error") run.add({ kind: "tool_result", content: d.message, is_error: true });
+      } else if (event.name === "text_delta") {
         replyText += event.data.text;
         reply.innerHTML = renderMarkdown(replyText);
         pane.scrollTop = pane.scrollHeight;

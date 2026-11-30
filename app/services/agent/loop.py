@@ -15,6 +15,10 @@ response run and their results are held, not sent; the sink stores the pause
 and the stream ends with a ``PausedEvent``. Only one pause per response: any
 further call to the pause tool gets an ``is_error`` result.
 
+A valid call to ``spec.final_tool`` ends the run at once: the call is the
+result, so nothing runs and no tool results are stored. An invalid one gets
+its ``is_error`` result like any other tool, so the model can try again.
+
 Reaching the spec's tool-round cap ends the turn with a notice once that
 round's results are stored.
 """
@@ -118,6 +122,9 @@ class AgentLoop:
 
             for call in calls:
                 yield ToolCallEvent(call["id"], call["name"], call.get("input"))
+            if _final_call(spec, calls) is not None:
+                yield TurnEndEvent(stop)
+                return
             pause = _pause_call(spec, calls)
             outcomes = await asyncio.gather(
                 *(
@@ -165,6 +172,7 @@ class AgentLoop:
             messages=list(messages),
             max_tokens=spec.max_tokens,
             tools=[*spec.tools.definitions(), *spec.server_tools],
+            tool_choice=spec.tool_choice,
         )
         started = time.perf_counter()
         first_token: float | None = None
@@ -197,6 +205,20 @@ class AgentLoop:
         )
         await sink.assistant(response.content, metadata)
         yield response
+
+
+def _final_call(spec: AgentSpec, calls: list[ContentBlock]) -> ContentBlock | None:
+    """The first valid call to the spec's final tool, if any."""
+    if spec.final_tool is None:
+        return None
+    return next(
+        (
+            call
+            for call in calls
+            if call["name"] == spec.final_tool and spec.tools.validate(call) is None
+        ),
+        None,
+    )
 
 
 def _pause_call(spec: AgentSpec, calls: list[ContentBlock]) -> ContentBlock | None:

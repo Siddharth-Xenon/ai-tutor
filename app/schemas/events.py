@@ -60,3 +60,14 @@ class ServerToolPayload(BaseModel):
     name: str
     input: Any
     results: Any
+
+
+class SubagentStartPayload(BaseModel):
+    run_id: str
+    agent: str
+    parent_tool_use_id: str
+
+
+class SubagentEndPayload(BaseModel):
+    run_id: str
+    status: str

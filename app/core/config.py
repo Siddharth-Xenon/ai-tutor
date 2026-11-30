@@ -82,6 +82,17 @@ class Settings(BaseSettings):
     tutor_max_tokens: int = Field(default=64_000, gt=0)
     # Tool rounds per Tutor run; reaching it ends the turn with a notice.
     tutor_max_tool_rounds: int = Field(default=15, gt=0)
+    # The Grader Subagent (ADR-0006). Defaults follow the Tutor's provider
+    # (ADR-0007); Experiment 1 sets the final model.
+    grader_model: str = "deepseek-v4-pro"
+    grader_effort: str = "medium"
+    grader_max_tokens: int = Field(default=16_000, gt=0)
+    # Force the submit_grade tool. DeepSeek honours a forced tool with thinking
+    # on (spike 05); Claude rejects forced tool_choice with thinking, so set
+    # this false when MODEL_BASE_URL points at Anthropic.
+    grader_force_tool: bool = True
+    # Tool rounds per Subagent run.
+    subagent_max_tool_rounds: int = Field(default=8, gt=0)
     context_max_concepts: int = Field(default=50, gt=0)
 
     prices: dict[str, ModelPrice] = Field(default_factory=_default_prices)

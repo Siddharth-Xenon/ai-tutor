@@ -53,13 +53,46 @@ class PendingQuizOut(BaseModel):
     quiz: dict[str, Any]
 
 
+class AgentRunOut(BaseModel):
+    """A Subagent run, nested in the Trace under ``parent_tool_use_id``."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    parent_tool_use_id: str
+    agent: str
+    model: str
+    status: str
+    messages: list[dict[str, Any]]
+    usage: dict[str, int]
+    cost_usd: float | None
+    started_at: datetime
+    total_ms: int | None
+
+
 class ConversationDetailOut(ConversationOut):
     messages: list[MessageOut]
     pending_quiz: PendingQuizOut | None
+    agent_runs: list[AgentRunOut]
 
 
-class OptionAnswer(BaseModel):
-    option: int = Field(ge=0, le=9, description="Index of the chosen option.")
+class QuizAnswerIn(BaseModel):
+    """One answer: an option index, or free text where the question allows it."""
+
+    option: int | None = Field(
+        default=None, ge=0, le=9, description="Index of the chosen option."
+    )
+    text: str | None = Field(default=None, min_length=1, max_length=4000)
+
+    @model_validator(mode="after")
+    def option_or_text(self) -> Self:
+        if (self.option is None) == (self.text is None or not self.text.strip()):
+            raise ValueError("Send an option or a non-blank text, not both.")
+        return self
+
+    @property
+    def value(self) -> int | str:
+        return self.option if self.option is not None else (self.text or "")
 
 
 class AnswerQuiz(BaseModel):
@@ -67,8 +100,8 @@ class AnswerQuiz(BaseModel):
 
     tool_use_id: str = Field(min_length=1, max_length=64)
     skipped: bool = False
-    answers: list[OptionAnswer] = Field(
-        default_factory=list[OptionAnswer], max_length=3
+    answers: list[QuizAnswerIn] = Field(
+        default_factory=list[QuizAnswerIn], max_length=3
     )
 
     @model_validator(mode="after")

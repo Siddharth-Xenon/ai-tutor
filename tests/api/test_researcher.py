@@ -44,7 +44,8 @@ def cited_brief() -> list[ContentBlock]:
                     "source": "lecture3.pdf p.2",
                     "title": "Closures",
                     "cited_text": "A closure captures its scope.",
-                    "search_result_index": 0,
+                    # search_sources returns page 1, then page 2 (SEARCH_RESULT).
+                    "search_result_index": 1,
                     "start_block_index": 0,
                     "end_block_index": 1,
                 },
@@ -182,6 +183,65 @@ async def test_research_runs_an_isolated_researcher_and_returns_a_stripped_brief
 
     runs = (await client.get(f"{API}/{cid}")).json()["agent_runs"]
     assert [(r["agent"], r["status"]) for r in runs] == [("researcher", "completed")]
+
+
+async def test_research_cites_the_chunk_at_the_cited_index_when_two_share_a_title(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    # One section too long for one Chunk: size splitting gives two Chunks with
+    # the same page and heading, so the same (source, title).
+    capture = " ".join(["Closures capture their lexical scope."] * 100)
+    memory = " ".join(["Garbage collection frees unreachable memory."] * 100)
+    long_page = fake_document([f"# Closures\n\n{capture}\n\n{memory}"])
+    response = await client.post(
+        "/api/v1/sources",
+        files={"file": ("long.pdf", long_page, "application/pdf")},
+    )
+    assert response.status_code == 202
+    model.script(
+        ScriptedReply("", tool_calls=[research("What do closures capture?")]),
+        ScriptedReply(
+            "", tool_calls=[ToolCall("search_sources", {"query": "closures capture"})]
+        ),
+        ScriptedReply(
+            "",
+            blocks=[
+                {
+                    "type": "text",
+                    "text": "Closures capture their scope.",
+                    "citations": [
+                        {
+                            "type": "search_result_location",
+                            "source": "long.pdf p.1",
+                            "title": "Closures",
+                            "cited_text": "Closures capture their lexical scope.",
+                            "search_result_index": 0,
+                            "start_block_index": 0,
+                            "end_block_index": 1,
+                        }
+                    ],
+                }
+            ],
+        ),
+        ScriptedReply("Here is what I found."),
+    )
+
+    _, body = await converse(client, "What do closures capture?")
+
+    # What the Researcher saw when it answered: both Chunks, one key.
+    seen = [
+        r
+        for b in model.requests[2].messages[-1]["content"]
+        if b["type"] == "tool_result"
+        for r in b["content"]
+    ]
+    assert len(seen) == 2
+    assert {(r["source"], r["title"]) for r in seen} == {("long.pdf p.1", "Closures")}
+    assert seen[0] != seen[1]
+    tool_use_id = next(d for n, d in parse_sse(body) if n == "tool_call")["id"]
+    _, *sources = result_for(model, tool_use_id)["content"]
+    assert sources == [seen[0]]
+    assert "Garbage" not in sources[0]["content"][0]["text"]
 
 
 @pytest.mark.usefixtures("library_results")

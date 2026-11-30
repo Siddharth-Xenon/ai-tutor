@@ -37,21 +37,77 @@ function addMessage(role, text) {
   return el;
 }
 
-// A Visual card (ADR-0009): the server-framed page runs in an opaque-origin
+// A Visual's frame (ADR-0009): the server-framed page runs in an opaque-origin
 // sandbox, so it can't reach the API, storage or this page. Never add
-// allow-same-origin, and never pass a Visual through renderMarkdown.
-function visualCard(visual) {
-  const card = document.createElement("figure");
-  card.className = "visual-card";
-  const title = document.createElement("h4");
-  title.textContent = visual.title;
+// allow-same-origin, and never pass a Visual through renderMarkdown. The card
+// and the "open larger" dialog each build their own frame here.
+function visualFrame(visual) {
   const frame = document.createElement("iframe");
+  frame.className = "visual-frame";
   frame.setAttribute("sandbox", "allow-scripts");
   frame.title = visual.title;
   frame.srcdoc = visual.document;  // a property: no attribute escaping needed
+  return frame;
+}
+
+// The framed page's error reporter posts {type: "visual-error"} once when the
+// Visual throws. Opaque-origin frames all report origin "null", so the sender
+// is matched by its window: only the frame that broke is swapped, and a frame
+// no longer on the page is ignored. The error itself goes nowhere else.
+window.addEventListener("message", (event) => {
+  if (event.data?.type !== "visual-error") return;
+  const frame = [...document.querySelectorAll("iframe.visual-frame")]
+    .find((f) => f.contentWindow === event.source);
+  if (frame) frame.replaceWith(brokenNotice());
+});
+
+function brokenNotice() {
+  const notice = document.createElement("div");
+  notice.className = "visual-broken";
+  notice.setAttribute("role", "alert");
+  notice.textContent = "This Visual broke while running. Ask the Tutor to explain the idea another way.";
+  return notice;
+}
+
+// "Open larger": a modal dialog with a fresh sandboxed frame of the same page.
+function openLarger(visual) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "visual-dialog";
+  const header = document.createElement("header");
+  const title = document.createElement("h4");
+  title.textContent = visual.title;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "visual-close";
+  close.textContent = "Close";
+  close.addEventListener("click", () => dialog.close());
+  header.append(title, close);
+  const caption = document.createElement("p");
+  caption.className = "visual-caption";
+  caption.textContent = visual.caption;
+  dialog.append(header, visualFrame(visual), caption);
+  // A click on the backdrop lands on the dialog itself.
+  dialog.addEventListener("click", (e) => { if (e.target === dialog) dialog.close(); });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function visualCard(visual) {
+  const card = document.createElement("figure");
+  card.className = "visual-card";
+  const header = document.createElement("header");
+  const title = document.createElement("h4");
+  title.textContent = visual.title;
+  const larger = document.createElement("button");
+  larger.type = "button";
+  larger.className = "visual-open";
+  larger.textContent = "Open larger";
+  larger.addEventListener("click", () => openLarger(visual));
+  header.append(title, larger);
   const caption = document.createElement("figcaption");
   caption.textContent = visual.caption;
-  card.append(title, frame, caption);
+  card.append(header, visualFrame(visual), caption);
   return card;
 }
 

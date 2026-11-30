@@ -6,7 +6,13 @@ import itertools
 import pytest
 
 from app.core.ports import ExtractedPage
-from app.services.rag.chunker import CHUNKER_VERSION, chunk_pages, count_tokens
+from app.services.rag.chunker import (
+    CHUNKER_VERSION,
+    MAX_TOKENS,
+    MIN_TOKENS,
+    chunk_pages,
+    count_tokens,
+)
 
 type Expected = list[tuple[int, list[str], str]]
 
@@ -116,3 +122,23 @@ def test_size_split_chunk_takes_the_page_its_new_text_starts_on() -> None:
     chunks = chunk_pages(pages)
 
     assert [c.page for c in chunks] == [1, 2]
+
+
+def test_a_small_section_tail_is_merged_up_to_the_minimum() -> None:
+    # Seven 100-word paragraphs: packing greedily leaves a ~250-token tail.
+    paragraphs = [words(100, f"p{i}") for i in range(7)]
+    pages = [ExtractedPage(1, "# S\n\n" + "\n\n".join(paragraphs))]
+
+    chunks = chunk_pages(pages)
+
+    assert len(chunks) == 2
+    assert all(MIN_TOKENS <= c.token_count <= MAX_TOKENS for c in chunks)
+    # Nothing is lost: the last paragraph is still in the last chunk.
+    assert chunks[-1].text.endswith(paragraphs[-1])
+
+
+def test_a_huge_paragraph_tail_is_merged_up_to_the_minimum() -> None:
+    # 1600 words cut into fixed windows would leave a ~200-token tail.
+    chunks = chunk_pages([ExtractedPage(1, words(1600))])
+
+    assert all(MIN_TOKENS <= c.token_count <= MAX_TOKENS for c in chunks)

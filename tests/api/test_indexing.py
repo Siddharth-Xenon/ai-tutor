@@ -6,11 +6,14 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import update
 
 from app.core.config import Settings
 from app.core.container import Container
 from app.core.exceptions import VectorStoreError
+from app.models.source import Chunk
 from app.services.rag.indexing import LIBRARY
+from tests.api.conftest import fake_container
 from tests.fakes.extractor import fake_document
 from tests.fakes.vectors import FakeEmbedder, FakeVectorStore
 
@@ -121,3 +124,73 @@ async def test_reindex_skips_unchanged_chunks_and_deletes_orphans(
     assert [len(batch) for batch in embedder.calls] == [1]
     assert "orphan" not in library
     assert library[changed][1]["content_hash"] != "stale"
+
+
+async def test_reindex_re_embeds_every_chunk_after_an_embedding_model_change(
+    client: httpx.AsyncClient,
+    settings: Settings,
+    store: FakeVectorStore,
+    embedder: FakeEmbedder,
+) -> None:
+    await upload(client)
+    embedder.calls.clear()
+    switched = fake_container(
+        settings.model_copy(update={"embedding_model": "text-embedding-3-large"}),
+        embedder=embedder,
+        store=store,
+    )
+
+    report = await switched.reindex.run()
+    again = await switched.reindex.run()
+    await switched.database.dispose()
+
+    assert (report.embedded, report.skipped, report.deleted) == (3, 0, 0)
+    assert [len(batch) for batch in embedder.calls] == [2, 1]
+    assert (again.embedded, again.skipped) == (0, 3)
+
+
+async def test_reindex_waits_for_new_vectors_not_the_stale_ones_they_replace(
+    client: httpx.AsyncClient, settings: Settings, store: FakeVectorStore
+) -> None:
+    await upload(client)
+    library = store.namespaces[LIBRARY]
+    before = {id_: metadata["content_hash"] for id_, (_v, metadata) in library.items()}
+    switched = fake_container(
+        settings.model_copy(update={"embedding_model": "text-embedding-3-large"}),
+        store=store,
+    )
+    # The old vectors stay readable under the same ids while the new ones lag.
+    store.lag = 3
+
+    await switched.reindex.run()
+    await switched.database.dispose()
+
+    after = {id_: metadata["content_hash"] for id_, (_v, metadata) in library.items()}
+    assert after.keys() == before.keys()
+    assert all(after[id_] != before[id_] for id_ in before)
+
+
+async def test_reindex_re_chunks_sources_an_older_chunker_cut(
+    client: httpx.AsyncClient,
+    container: Container,
+    store: FakeVectorStore,
+    embedder: FakeEmbedder,
+) -> None:
+    await upload(client)
+    # As if an older chunker had cut and indexed these Chunks differently.
+    async with container.database.unit_of_work() as session:
+        await session.execute(update(Chunk).values(chunker_version="0", text="old"))
+    for _vector, metadata in store.namespaces[LIBRARY].values():
+        metadata["content_hash"] = "embedded from the old chunks"
+    embedder.calls.clear()
+
+    report = await container.reindex.run()
+    again = await container.reindex.run()
+
+    assert report.rechunked == 1
+    assert report.embedded == 3
+    embedded = [text for batch in embedder.calls for text in batch]
+    assert "A closure captures variables." in embedded[0]
+    assert "old" not in embedded
+    assert len(store.namespaces[LIBRARY]) == 3
+    assert (again.rechunked, again.embedded, again.skipped) == (0, 0, 3)

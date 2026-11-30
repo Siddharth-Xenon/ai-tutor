@@ -196,7 +196,8 @@ class IngestionService:
             ).ready_sources_chunked_by_other_than(CHUNKER_VERSION)
             targets = [(row.id, row.sha256) for row in outdated]
         for source_id, sha256 in targets:
-            drafts = chunk_pages(await self._extractor.extract(str(self._path(sha256))))
+            pages = await self._extractor.extract(str(self._path(sha256)))
+            drafts = await asyncio.to_thread(chunk_pages, pages)
             async with self._database.unit_of_work() as session:
                 await SourceRepository(session).replace_chunks(
                     source_id, _rows(source_id, drafts)

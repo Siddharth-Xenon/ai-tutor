@@ -101,3 +101,14 @@ class DemoModeOffError(NotFoundError):
 
     def __init__(self) -> None:
         super().__init__("Demo mode is off.")
+
+
+class DemoReadOnlyError(AppError):
+    """Demo mode never writes the Library: demo chunk ids would collide with
+    real ones in the shared vector namespace and overwrite their vectors."""
+
+    status_code = 403
+    code = "demo_read_only"
+
+    def __init__(self) -> None:
+        super().__init__("Demo mode is read-only: uploads and reindex are off.")

@@ -48,7 +48,7 @@ DEMO_DATABASE = Path("data/demo.db")
 
 def create_demo_app() -> FastAPI:
     """Demo mode on the copy of the fixture database ``python -m app demo``
-    made; no key is read or needed."""
+    made; no key is needed, and an exported one is never used."""
     settings = Settings(
         _env_file=None,  # pyright: ignore[reportCallIssue]
         database_url=f"sqlite+aiosqlite:///{DEMO_DATABASE.as_posix()}",

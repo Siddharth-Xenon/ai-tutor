@@ -13,9 +13,11 @@ from typing import Any
 import httpx
 import pytest
 
+from app.core import container as container_module
 from app.core.config import Settings
 from app.core.container import build_container
-from app.main import create_app
+from app.core.exceptions import DemoReadOnlyError
+from app.main import create_app, create_demo_app
 from tests.api.conftest import fake_container, parse_sse, send
 from tests.fakes.extractor import FakeExtractor
 from tests.fakes.model import ScriptedModelClient, ScriptedReply, ToolCall
@@ -195,3 +197,59 @@ async def test_playback_replays_stream_tools_quiz_and_grader(
     assert graded[1]["correct"] is True
     assert text_of(resumed) == "Well done on both."
     assert json.dumps(graded)  # serializable
+
+
+async def test_demo_mode_refuses_uploads(demo: httpx.AsyncClient) -> None:
+    # Demo chunk ids would collide with the real Library's in the shared
+    # namespace, so an upload must never reach the vector store.
+    response = await demo.post(
+        "/api/v1/sources",
+        files={"file": ("notes.pdf", b"%PDF-1.4 notes", "application/pdf")},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "demo_read_only"
+    assert (await demo.get("/api/v1/sources")).json() == []
+
+
+KEYS = (
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+    "PINECONE_API_KEY",
+    "LANGFUSE_PUBLIC_KEY",
+    "LANGFUSE_SECRET_KEY",
+)
+
+
+@pytest.fixture
+def keys_exported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every key exported in the shell, as on the author's machine. The
+    autouse ``no_real_adapters`` fails the test if a real client is built.
+    The PDF extractor is local (no key, no network), so it is allowed."""
+    for name in KEYS:
+        monkeypatch.setenv(name, "exported-key")
+    monkeypatch.setattr(container_module, "build_extractor", FakeExtractor)
+
+
+def test_demo_app_builds_no_real_client_with_keys_exported(
+    keys_exported: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    container = create_demo_app().state.container
+
+    assert container.demo is not None
+    assert container.settings.openai_api_key is not None  # the keys were read
+
+
+async def test_demo_mode_refuses_reindex(
+    keys_exported: None, db_settings: Settings
+) -> None:
+    container = build_container(db_settings, demo_mode=True)
+    await container.database.create_all()
+
+    with pytest.raises(DemoReadOnlyError):
+        await container.reindex.init()
+    with pytest.raises(DemoReadOnlyError):
+        await container.reindex.run()
+    await container.database.dispose()

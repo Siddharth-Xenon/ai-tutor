@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -10,7 +10,9 @@ from app.core.database import Database
 from app.core.exceptions import ConversationNotFoundError
 from app.models.conversation import Conversation, Message
 from app.repositories.conversations import ConversationRepository
+from app.repositories.quizzes import PendingQuizRepository
 from app.services.agent.usage import RequestMetadata
+from app.services.tutor.quiz import redact, redact_messages
 
 NEW_TITLE = "New conversation"
 TITLE_MAX = 60
@@ -64,6 +66,15 @@ class ConversationDetail:
     title: str
     created_at: datetime
     messages: Sequence[StoredMessage]
+    pending_quiz: PendingQuizView | None
+
+
+@dataclass(frozen=True, slots=True)
+class PendingQuizView:
+    """A pending Quiz as the browser may see it: no answer key."""
+
+    tool_use_id: str
+    quiz: Any
 
 
 class ConversationService:
@@ -92,4 +103,17 @@ class ConversationService:
             messages = [
                 StoredMessage.of(m) for m in await repository.messages(conversation_id)
             ]
-            return ConversationDetail(row.id, row.title, row.created_at, messages)
+            pending = await PendingQuizRepository(session).get(conversation_id)
+            if pending is None:
+                return ConversationDetail(
+                    row.id, row.title, row.created_at, messages, None
+                )
+            # While the Quiz waits, its answer key stays on the server.
+            contents = redact_messages(
+                [m.content for m in messages], pending.tool_use_id
+            )
+            messages = [
+                replace(m, content=c) for m, c in zip(messages, contents, strict=True)
+            ]
+            view = PendingQuizView(pending.tool_use_id, redact(pending.quiz))
+            return ConversationDetail(row.id, row.title, row.created_at, messages, view)

@@ -81,6 +81,19 @@ class ErrorEvent:
     name: str = "error"
 
 
+@dataclass(frozen=True, slots=True)
+class PausedEvent:
+    """The run paused on ``spec.pause_tool``; the stream ends after this.
+
+    ``input`` is the call's full input: callers redact it before it leaves.
+    """
+
+    tool_use_id: str
+    input: Any
+    run_id: str | None = None
+    name: str = "paused"
+
+
 type RunEvent = (
     TextDeltaEvent
     | ThinkingSummaryEvent
@@ -90,4 +103,5 @@ type RunEvent = (
     | NoticeEvent
     | TurnEndEvent
     | ErrorEvent
+    | PausedEvent
 )

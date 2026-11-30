@@ -141,7 +141,67 @@ async function openConversation(id) {
   const conversation = await (await fetch(`${api}/${id}`)).json();
   pane.replaceChildren();
   renderStored(conversation.messages);
+  showQuiz(conversation.pending_quiz);
   await loadList();
+}
+
+// Quiz card: option buttons per question, Submit and Skip. While a Quiz is
+// pending the chat box is locked (the server answers new messages with 409).
+let quizLocked = false;
+function lockChat(locked) {
+  quizLocked = locked;
+  input.disabled = locked;
+  sendButton.disabled = locked;
+  input.placeholder = locked ? "Answer or skip the Quiz first" : "Ask the Tutor…";
+}
+
+function showQuiz(pending) {
+  lockChat(Boolean(pending));
+  if (!pending) return;
+  const card = document.createElement("div");
+  card.className = "quiz-card";
+  const title = document.createElement("h3");
+  title.textContent = `Quiz: ${pending.quiz.concept}`;
+  card.append(title);
+  const chosen = pending.quiz.questions.map(() => null);
+  const submit = document.createElement("button");
+  submit.type = "button";
+  submit.textContent = "Submit";
+  submit.disabled = true;
+  pending.quiz.questions.forEach((q, qi) => {
+    const block = document.createElement("div");
+    block.className = "quiz-question";
+    const prompt = document.createElement("p");
+    prompt.textContent = q.prompt;
+    block.append(prompt);
+    const buttons = q.options.map((text, oi) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "quiz-option";
+      b.textContent = text;
+      b.onclick = () => {
+        chosen[qi] = oi;
+        buttons.forEach((other) => other.classList.toggle("chosen", other === b));
+        submit.disabled = chosen.includes(null);
+      };
+      return b;
+    });
+    block.append(...buttons);
+    card.append(block);
+  });
+  const skip = document.createElement("button");
+  skip.type = "button";
+  skip.textContent = "Skip";
+  const resolve = (body) => {
+    card.remove();
+    lockChat(false);
+    streamReply(`${api}/${currentId}/quiz`, { tool_use_id: pending.tool_use_id, ...body });
+  };
+  submit.onclick = () => resolve({ answers: chosen.map((option) => ({ option })) });
+  skip.onclick = () => resolve({ skipped: true });
+  card.append(submit, skip);
+  pane.append(card);
+  pane.scrollTop = pane.scrollHeight;
 }
 
 async function newConversation() {
@@ -220,8 +280,8 @@ async function streamReply(url, body) {
         trace.add({ kind: "notice", notice: event.data.kind });
       } else if (event.name === "error") {
         failed = addMessage("error", event.data.message);
-      } else if (event.name === "turn_end") {
-        cited = true;
+      } else if (event.name === "turn_end" || event.name === "quiz_pending") {
+        cited = true;  // the re-render below shows the Quiz card and locks the chat
       }
     }
   } catch (err) {
@@ -232,7 +292,7 @@ async function streamReply(url, body) {
     if (failed) showRetry(failed);
     controller = null;
     stopButton.hidden = true;
-    sendButton.disabled = false;
+    sendButton.disabled = quizLocked;
     // Citations live only in the stored blocks: re-render the finished turn.
     if (cited) await openConversation(currentId);
     else await loadList();
@@ -242,7 +302,7 @@ async function streamReply(url, body) {
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text) return;
+  if (!text || quizLocked) return;
   if (!currentId) await newConversation();
   input.value = "";
   addMessage("user", text);

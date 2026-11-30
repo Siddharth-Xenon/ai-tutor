@@ -18,6 +18,7 @@ from app.services.agent.tool import Tool, ToolRegistry
 from app.services.learning.explained import ExplainedRecorder
 from app.services.rag.ingestion import IngestionService
 from app.services.tutor.conversations import ConversationService
+from app.services.tutor.quiz import AskQuiz
 from app.services.tutor.tools.mark_explained import MarkExplained
 from app.services.tutor.turn import TutorTurn
 
@@ -61,7 +62,7 @@ def build_container(
     model = model_client or build_model_client(settings)
     pdf = extractor or build_extractor()
     tutor_tools = ToolRegistry(
-        [MarkExplained(ExplainedRecorder(database)), *extra_tools]
+        [MarkExplained(ExplainedRecorder(database)), AskQuiz(), *extra_tools]
     )
     return Container(
         settings=settings,

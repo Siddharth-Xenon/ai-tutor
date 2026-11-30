@@ -10,6 +10,11 @@ Stop reasons:
 - ``pause_turn``: a server tool paused the turn; send again with no extra
   message and the reply continues.
 
+A call to ``spec.pause_tool`` pauses the run: the other calls in that
+response run and their results are held, not sent; the sink stores the pause
+and the stream ends with a ``PausedEvent``. Only one pause per response: any
+further call to the pause tool gets an ``is_error`` result.
+
 Reaching the spec's tool-round cap ends the turn with a notice once that
 round's results are stored.
 """
@@ -31,6 +36,7 @@ from app.core.ports import (
 from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
+    PausedEvent,
     RunEvent,
     ServerToolEvent,
     TextDeltaEvent,
@@ -40,11 +46,13 @@ from app.services.agent.events import (
     TurnEndEvent,
 )
 from app.services.agent.spec import AgentSpec
+from app.services.agent.tool import ToolOutcome, error_outcome
 from app.services.agent.usage import RequestMetadata, cost_usd
 
 logger = logging.getLogger(__name__)
 
 MODEL_FAILED = "The Tutor could not reply. Try again."
+ONE_PAUSE = "Only one {name} call is allowed per response. This one was not run."
 
 NOTICES: dict[str, str] = {
     "max_tokens": "The reply was cut off because it reached the length limit.",
@@ -61,6 +69,10 @@ class MessageSink(Protocol):
     ) -> None: ...
 
     async def tool_results(self, content: list[ContentBlock]) -> None: ...
+
+    async def pause(self, call: ContentBlock, held: list[ContentBlock]) -> None:
+        """Store a pause on ``call`` with the held results of the other calls."""
+        ...
 
 
 class AgentLoop:
@@ -106,10 +118,22 @@ class AgentLoop:
 
             for call in calls:
                 yield ToolCallEvent(call["id"], call["name"], call.get("input"))
+            pause = _pause_call(spec, calls)
             outcomes = await asyncio.gather(
-                *(spec.tools.execute(call) for call in calls)
+                *(
+                    self._outcome(spec, call, pause)
+                    for call in calls
+                    if call is not pause
+                )
             )
             results = [outcome.block for outcome in outcomes]
+            if pause is not None:
+                ran = [call for call in calls if call is not pause]
+                await sink.pause(pause, results)
+                for call, outcome in zip(ran, outcomes, strict=True):
+                    yield ToolResultEvent(call["id"], outcome.content, outcome.is_error)
+                yield PausedEvent(pause["id"], pause.get("input"))
+                return
             await sink.tool_results(results)
             messages.append({"role": "user", "content": results})
             for call, outcome in zip(calls, outcomes, strict=True):
@@ -120,6 +144,15 @@ class AgentLoop:
                 yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"])
                 yield TurnEndEvent(stop)
                 return
+
+    async def _outcome(
+        self, spec: AgentSpec, call: ContentBlock, pause: ContentBlock | None
+    ) -> ToolOutcome:
+        if pause is not None and call["name"] == spec.pause_tool:
+            return spec.tools.validate(call) or error_outcome(
+                call["id"], ONE_PAUSE.format(name=spec.pause_tool)
+            )
+        return await spec.tools.execute(call)
 
     async def _request(
         self, spec: AgentSpec, messages: list[ApiMessage], sink: MessageSink
@@ -164,6 +197,21 @@ class AgentLoop:
         )
         await sink.assistant(response.content, metadata)
         yield response
+
+
+def _pause_call(spec: AgentSpec, calls: list[ContentBlock]) -> ContentBlock | None:
+    """The first call to the pause tool whose input is valid, if any. An
+    invalid one runs through the registry and gets its ``is_error`` result."""
+    if spec.pause_tool is None:
+        return None
+    return next(
+        (
+            call
+            for call in calls
+            if call["name"] == spec.pause_tool and spec.tools.validate(call) is None
+        ),
+        None,
+    )
 
 
 def _server_tool_events(content: list[ContentBlock]) -> list[ServerToolEvent]:

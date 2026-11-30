@@ -26,6 +26,30 @@ class ConversationNotFoundError(NotFoundError):
         super().__init__(f"Conversation {conversation_id!r} does not exist.")
 
 
+class QuizPendingError(AppError):
+    """A Quiz is waiting: the Conversation takes no new message or retry until
+    it is answered or skipped."""
+
+    status_code = 409
+    code = "quiz_pending"
+
+    def __init__(self) -> None:
+        super().__init__("Answer or skip the pending Quiz first.")
+
+
+class NoPendingQuizError(AppError):
+    status_code = 409
+    code = "no_pending_quiz"
+
+    def __init__(self) -> None:
+        super().__init__("There is no pending Quiz with that id.")
+
+
+class InvalidQuizAnswerError(AppError):
+    status_code = 422
+    code = "invalid_quiz_answer"
+
+
 class ExtractionError(AppError):
     """A file could not be read. Ingestion records ``message`` on the Source."""
 

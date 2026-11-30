@@ -6,6 +6,7 @@ from pathlib import Path
 from app.core.config import Settings
 from app.services.agent.spec import AgentSpec
 from app.services.agent.tool import ToolRegistry
+from app.services.tutor.quiz import ASK_QUIZ
 
 _PROMPTS = Path(__file__).resolve().parents[2] / "prompts"
 
@@ -31,4 +32,5 @@ def tutor_spec(settings: Settings, tools: ToolRegistry) -> AgentSpec:
         max_tool_rounds=settings.tutor_max_tool_rounds,
         tools=tools,
         server_tools=(WEB_SEARCH,),
+        pause_tool=ASK_QUIZ,
     )

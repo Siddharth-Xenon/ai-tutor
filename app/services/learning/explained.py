@@ -37,9 +37,7 @@ class ExplainedRecorder:
             raise ValueError("A Concept name must not be blank")
         async with self._lock, self._database.unit_of_work() as session:
             repository = ConceptRepository(session)
-            concept = await repository.get(key) or await repository.add(
-                key, display_name(name)
-            )
+            concept = await repository.get_or_add(key, display_name(name))
             await repository.add_event(key, kind="explained", origin="tutor")
             concept.mastery = mastery_after_explained(concept.mastery)
             return ConceptMastery(concept.display_name, concept.mastery)

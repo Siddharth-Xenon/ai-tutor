@@ -1,0 +1,6 @@
+# Dev tooling. Install into the project venv:
+#   python -m venv .venv
+#   .venv\Scripts\python -m pip install -r requirements-dev.txt
+ruff==0.17.6
+pyright[nodejs]==1.1.414
+import-linter==2.17

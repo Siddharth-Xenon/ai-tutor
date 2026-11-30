@@ -55,11 +55,16 @@ class ServerToolEvent:
     name: str = "server_tool"
 
 
+type NoticeKind = Literal["max_tokens", "refusal", "tool_round_cap", "stopped"]
+"""Why a reply ended early. The loop streams the first three; ``stopped``
+(Stop or a disconnect) is recorded by the Tutor's turn, never streamed."""
+
+
 @dataclass(frozen=True, slots=True)
 class NoticeEvent:
     """Why a turn ended early: ``max_tokens``, ``refusal`` or ``tool_round_cap``."""
 
-    kind: str
+    kind: NoticeKind
     message: str
     run_id: str | None = None
     name: str = "notice"

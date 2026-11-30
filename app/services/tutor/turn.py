@@ -39,6 +39,7 @@ from app.repositories.quizzes import PendingQuizRepository
 from app.repositories.sources import SourceRepository
 from app.services.agent.events import (
     NoticeEvent,
+    NoticeKind,
     PausedEvent,
     RunStatus,
     SubagentEndEvent,
@@ -276,7 +277,7 @@ class TutorTurn:
                     await self._record_notice(conversation_id, event.kind)
                 yield event
 
-    async def _record_notice(self, conversation_id: str, kind: str) -> None:
+    async def _record_notice(self, conversation_id: str, kind: NoticeKind) -> None:
         """Record why the reply ended. Not while a Quiz waits: a Stop during
         grading leaves the Quiz to answer again, and the reply that asked it
         did not end that way."""

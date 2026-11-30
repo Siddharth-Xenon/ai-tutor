@@ -68,6 +68,29 @@ function traceLine(item) {
   return li;
 }
 
+// Usage totals over requests: tokens by bucket, first request's time to first
+// token, model time summed, cost (null while no request had a price). The same
+// sums for live usage events and stored request metadata, so reload matches.
+function newTotals() {
+  return { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, ttft: null, ms: 0, cost: null };
+}
+function addUsage(t, r) {
+  const u = r.usage ?? {};
+  t.input += u.input_tokens ?? 0;
+  t.cacheRead += u.cache_read_input_tokens ?? 0;
+  t.cacheWrite += u.cache_creation_input_tokens ?? 0;
+  t.output += u.output_tokens ?? 0;
+  t.ttft ??= r.time_to_first_token_ms;
+  t.ms += r.total_ms ?? 0;
+  if (r.cost_usd != null) t.cost = (t.cost ?? 0) + r.cost_usd;
+}
+function totalsLabel(t) {
+  if (t.ttft === null) return "";
+  const cost = t.cost === null ? "cost n/a" : `$${t.cost.toFixed(4)}`;
+  return ` · in ${t.input}, cache read ${t.cacheRead}, cache write ${t.cacheWrite}, out ${t.output}` +
+    ` · first token ${(t.ttft / 1000).toFixed(1)}s, total ${(t.ms / 1000).toFixed(1)}s · ${cost}`;
+}
+
 // A Subagent run nested under its parent call: its own collapsible list.
 const AGENT_NAMES = { grader: "Grader" };
 function createRunGroup(agent) {
@@ -78,14 +101,16 @@ function createRunGroup(agent) {
   el.append(summary, list);
   let status = "running";
   let count = 0;
+  const totals = newTotals();
   const label = () => {
-    summary.textContent = `${AGENT_NAMES[agent] ?? agent} run (${status}, ${count} steps)`;
+    summary.textContent = `${AGENT_NAMES[agent] ?? agent} run (${status}, ${count} steps)${totalsLabel(totals)}`;
   };
   label();
   return {
     el,
     add(item) { list.appendChild(traceLine(item)); count++; label(); },
     end(s) { status = s; label(); },
+    usage(r) { addUsage(totals, r); label(); },
   };
 }
 
@@ -112,6 +137,7 @@ function blockItems(s) {
 function storedRunGroup(run) {
   const group = createRunGroup(run.agent);
   run.messages.slice(1).forEach((m) => blockItems(m).forEach((item) => group.add(item)));
+  (run.requests ?? []).forEach((r) => group.usage(r));
   group.end(run.status);
   return group;
 }
@@ -125,13 +151,17 @@ function createTrace(afterEl) {
   details.append(summary, list);
   let count = 0;
   let notice = null;
+  const totals = newTotals();  // the whole reply, nested runs included
+  const label = () => { summary.textContent = `Trace (${count} steps)${totalsLabel(totals)}`; };
   return {
     add(item) {
       if (count === 0) afterEl.after(details);
       list.appendChild(traceLine(item));
-      summary.textContent = `Trace (${++count} steps)`;
+      count++;
+      label();
       if (item.kind === "notice") notice = item.notice;
     },
+    usage(r) { addUsage(totals, r); label(); },
     finish() {
       if (!notice) return;
       const el = document.createElement("div");
@@ -166,11 +196,13 @@ function renderStored(messages, runs = []) {
     const reply = addMessage("assistant", steps.filter((s) => s.role === "assistant").map((s) => citedText(s.content)).join(""));
     const trace = createTrace(reply);
     for (const s of steps) {
+      if (s.request) trace.usage(s.request);
       for (const item of blockItems(s)) {
         trace.add(item);
         if (item.kind !== "tool_call") continue;
         for (const run of runs.filter((r) => r.parent_tool_use_id === item.id)) {
           trace.add({ kind: "subagent", group: storedRunGroup(run) });
+          (run.requests ?? []).forEach((r) => trace.usage(r));
         }
       }
     }
@@ -339,6 +371,9 @@ async function streamReply(url, body) {
         const group = createRunGroup(event.data.agent);
         runs.set(event.data.run_id, group);
         trace.add({ kind: "subagent", group });
+      } else if (event.name === "usage") {
+        trace.usage(event.data);
+        run?.usage(event.data);
       } else if (event.name === "subagent_end") {
         run?.end(event.data.status);
       } else if (run) {

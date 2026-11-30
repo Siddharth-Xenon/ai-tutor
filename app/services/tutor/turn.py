@@ -42,7 +42,7 @@ from app.services.agent.repair import tail_repair
 from app.services.agent.spec import AgentSpec
 from app.services.agent.subagent import SubagentRunner, merge
 from app.services.agent.tool import ToolRegistry
-from app.services.agent.usage import RequestMetadata
+from app.services.agent.usage import RequestMetadata, to_json
 from app.services.learning.grader import Grader, GradeVerdict, verdict_of
 from app.services.tutor.context import (
     CONTEXT_ROLE,
@@ -317,7 +317,10 @@ class _AgentRunStore:
         async with self._database.unit_of_work() as session:
             await AgentRunRepository(session).append_message(
                 run_id,
-                {"role": role, "content": content},
+                # An assistant message keeps its request's metadata, so the
+                # Trace can show each request and the run's totals on reload.
+                {"role": role, "content": content}
+                | ({"request": to_json(metadata)} if metadata else {}),
                 metadata.usage if metadata else None,
                 metadata.cost_usd if metadata else None,
             )

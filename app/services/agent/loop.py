@@ -48,6 +48,7 @@ from app.services.agent.events import (
     ToolCallEvent,
     ToolResultEvent,
     TurnEndEvent,
+    UsageEvent,
 )
 from app.services.agent.spec import AgentSpec
 from app.services.agent.tool import ToolOutcome, error_outcome
@@ -163,7 +164,7 @@ class AgentLoop:
 
     async def _request(
         self, spec: AgentSpec, messages: list[ApiMessage], sink: MessageSink
-    ) -> AsyncIterator[TextDeltaEvent | ErrorEvent | ModelResponse]:
+    ) -> AsyncIterator[TextDeltaEvent | ErrorEvent | UsageEvent | ModelResponse]:
         """Stream one response, store it, and yield it last."""
         request = ModelRequest(
             model=spec.model,
@@ -204,6 +205,13 @@ class AgentLoop:
             cost_usd=cost_usd(response.usage, self._prices.get(response.model)),
         )
         await sink.assistant(response.content, metadata)
+        yield UsageEvent(
+            metadata.model,
+            metadata.usage,
+            metadata.time_to_first_token_ms,
+            metadata.total_ms,
+            metadata.cost_usd,
+        )
         yield response
 
 

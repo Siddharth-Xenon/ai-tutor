@@ -71,3 +71,14 @@ class SubagentStartPayload(BaseModel):
 class SubagentEndPayload(BaseModel):
     run_id: str
     status: str
+
+
+class UsagePayload(BaseModel):
+    """One model request: tokens by bucket, timings and cost (null if unpriced)."""
+
+    run_id: str | None
+    model: str
+    usage: dict[str, int]
+    time_to_first_token_ms: int
+    total_ms: int
+    cost_usd: float | None

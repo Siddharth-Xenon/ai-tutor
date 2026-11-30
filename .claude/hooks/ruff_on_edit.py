@@ -31,24 +31,32 @@ def main() -> int:
     if SKIP_DIRS.intersection(rel.parts):
         return 0
     if not RUFF.is_file():
-        print(f"ruff not found at {RUFF}; run: python -m venv .venv && "
-              ".venv/Scripts/python -m pip install -r requirements-dev.txt",
-              file=sys.stderr)
+        print(
+            f"ruff not found at {RUFF}; run: python -m venv .venv && "
+            ".venv/Scripts/python -m pip install -r requirements-dev.txt",
+            file=sys.stderr,
+        )
         return 0  # tooling missing is the user's problem, not Claude's edit
 
     def ruff(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(RUFF), *args, str(rel)],
-            cwd=ROOT, capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
 
     ruff("format", "--quiet")
     result = ruff("check", "--fix", "--quiet", "--output-format", "concise")
     if result.returncode == 0:
         return 0
-    print(f"ruff found problems it could not fix in {rel.as_posix()}:\n"
-          f"{result.stdout.strip()}{result.stderr.strip()}", file=sys.stderr)
+    print(
+        f"ruff found problems it could not fix in {rel.as_posix()}:\n"
+        f"{result.stdout.strip()}{result.stderr.strip()}",
+        file=sys.stderr,
+    )
     return 2
 
 

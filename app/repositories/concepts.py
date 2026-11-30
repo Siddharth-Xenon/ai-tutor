@@ -1,5 +1,8 @@
 """SQL for Concepts and Learning Events."""
 
+from collections.abc import Sequence
+
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.concept import Concept, LearningEvent
@@ -13,6 +16,14 @@ class ConceptRepository:
 
     async def get(self, key: str) -> Concept | None:
         return await self._session.get(Concept, key)
+
+    async def most_recently_touched(self, limit: int) -> Sequence[Concept]:
+        result = await self._session.execute(
+            select(Concept)
+            .order_by(Concept.updated_at.desc(), Concept.display_name)
+            .limit(limit)
+        )
+        return result.scalars().all()
 
     async def add(self, key: str, display_name: str) -> Concept:
         concept = Concept(key=key, display_name=display_name, mastery="unseen")

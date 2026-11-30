@@ -57,6 +57,22 @@ class SourceRepository:
         self._session.add_all(chunks)
         await self._session.flush()
 
+    async def chunk_ids(self, source_id: str) -> list[int]:
+        result = await self._session.execute(
+            select(Chunk.id).where(Chunk.source_id == source_id)
+        )
+        return list(result.scalars().all())
+
+    async def all_ready_chunks(self) -> Sequence[Chunk]:
+        """Every Chunk of every ``ready`` Source: what the Library should hold."""
+        result = await self._session.execute(
+            select(Chunk)
+            .join(Source, Source.id == Chunk.source_id)
+            .where(Source.status == "ready")
+            .order_by(Chunk.id)
+        )
+        return result.scalars().all()
+
     async def fail_all_processing(self, reason: str) -> None:
         """Mark every ``processing`` Source ``failed``."""
         await self._session.execute(

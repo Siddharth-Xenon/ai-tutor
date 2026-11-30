@@ -76,7 +76,10 @@ class ModelClient(Protocol):
 # adapters arrive with the RAG tickets.
 # ---------------------------------------------------------------------------
 class Embedder(Protocol):
-    """Turns text into dense vectors."""
+    """Turns text into dense 1536-dimension vectors, one per text, in order.
+
+    Network failures raise ``EmbeddingError``.
+    """
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
@@ -91,7 +94,17 @@ class VectorMatch:
 
 
 class VectorStore(Protocol):
-    """Stores and queries vectors by namespace."""
+    """Stores and queries vectors by namespace (the Library is ``library``).
+
+    Contract (``tests/contracts/test_vectors.py``): ``ensure_index`` is safe to
+    rerun; reads may lag writes (eventual consistency); reading or deleting in
+    an empty namespace is not an error. Network failures raise
+    ``VectorStoreError``.
+    """
+
+    async def ensure_index(self) -> None:
+        """Create the index if it does not exist yet."""
+        ...
 
     async def upsert(
         self,
@@ -102,6 +115,14 @@ class VectorStore(Protocol):
     async def query(
         self, namespace: str, vector: list[float], top_k: int
     ) -> list[VectorMatch]: ...
+
+    async def fetch(
+        self, namespace: str, ids: Sequence[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Metadata of those ``ids`` that are visible, keyed by id."""
+        ...
+
+    async def list_ids(self, namespace: str) -> list[str]: ...
 
     async def delete(self, namespace: str, ids: Sequence[str]) -> None: ...
 

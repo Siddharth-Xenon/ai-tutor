@@ -66,6 +66,17 @@ class Settings(BaseSettings):
     upload_dir: str = "data/uploads"
     upload_max_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
 
+    # Embeddings (OpenAI) and the vector index (Pinecone), ADR-0004.
+    openai_api_key: SecretStr | None = None
+    embedding_model: str = "text-embedding-3-small"
+    pinecone_api_key: SecretStr | None = None
+    pinecone_index: str = "ai-tutor"
+    pinecone_cloud: str = "aws"
+    pinecone_region: str = "us-east-1"
+    # Vectors per upsert request, and how long to wait for them to be queryable.
+    upsert_batch_size: int = Field(default=100, gt=0)
+    visibility_timeout_s: float = Field(default=60.0, gt=0)
+
     tutor_model: str = "deepseek-v4-pro"
     tutor_effort: str = "medium"
     tutor_max_tokens: int = Field(default=64_000, gt=0)

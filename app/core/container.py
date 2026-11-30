@@ -8,14 +8,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from anthropic import AsyncAnthropic
+from openai import AsyncOpenAI
 
 from app.clients.anthropic_model import AnthropicModelClient
+from app.clients.openai_embedder import OpenAIEmbedder
+from app.clients.pinecone_store import PineconeVectorStore
 from app.clients.pymupdf_extractor import PyMuPdfExtractor
 from app.core.config import Settings
 from app.core.database import Database
-from app.core.ports import Extractor, ModelClient
+from app.core.ports import Embedder, Extractor, ModelClient, VectorStore
 from app.services.agent.tool import Tool, ToolRegistry
 from app.services.learning.explained import ExplainedRecorder
+from app.services.rag.indexing import LibraryIndex, ReindexService
 from app.services.rag.ingestion import IngestionService
 from app.services.tutor.conversations import ConversationService
 from app.services.tutor.tools.mark_explained import MarkExplained
@@ -29,6 +33,7 @@ class Container:
     model_client: ModelClient
     extractor: Extractor
     ingestion: IngestionService
+    reindex: ReindexService
     conversations: ConversationService
     tutor_turn: TutorTurn
 
@@ -48,11 +53,31 @@ def build_extractor() -> Extractor:
     return PyMuPdfExtractor()
 
 
+def build_embedder(settings: Settings) -> Embedder:
+    # Without a key the adapter is still built; ingestion then fails with a
+    # readable reason instead of the app failing to start.
+    key = settings.openai_api_key
+    client = AsyncOpenAI(api_key=key.get_secret_value()) if key else None
+    return OpenAIEmbedder(client, settings.embedding_model)
+
+
+def build_vector_store(settings: Settings) -> VectorStore:
+    key = settings.pinecone_api_key
+    return PineconeVectorStore(
+        key.get_secret_value() if key else None,
+        settings.pinecone_index,
+        cloud=settings.pinecone_cloud,
+        region=settings.pinecone_region,
+    )
+
+
 def build_container(
     settings: Settings,
     *,
     model_client: ModelClient | None = None,
     extractor: Extractor | None = None,
+    embedder: Embedder | None = None,
+    vector_store: VectorStore | None = None,
     extra_tools: Sequence[Tool] = (),
 ) -> Container:
     """``extra_tools`` are registered beside the Tutor's own (tests use it to
@@ -60,6 +85,13 @@ def build_container(
     database = Database(settings.database_url)
     model = model_client or build_model_client(settings)
     pdf = extractor or build_extractor()
+    store = vector_store or build_vector_store(settings)
+    library = LibraryIndex(
+        embedder or build_embedder(settings),
+        store,
+        batch_size=settings.upsert_batch_size,
+        visibility_timeout_s=settings.visibility_timeout_s,
+    )
     tutor_tools = ToolRegistry(
         [MarkExplained(ExplainedRecorder(database)), *extra_tools]
     )
@@ -68,7 +100,8 @@ def build_container(
         database=database,
         model_client=model,
         extractor=pdf,
-        ingestion=IngestionService(database, pdf, settings.upload_dir),
+        ingestion=IngestionService(database, pdf, library, settings.upload_dir),
+        reindex=ReindexService(database, store, library),
         conversations=ConversationService(database),
         tutor_turn=TutorTurn(database, model, settings, tutor_tools),
     )

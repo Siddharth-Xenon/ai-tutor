@@ -54,3 +54,17 @@ class UploadTooLargeError(AppError):
 
     def __init__(self, limit: int) -> None:
         super().__init__(f"Uploads are limited to {limit} bytes.")
+
+
+class EmbeddingError(AppError):
+    """The embedding provider could not be reached or refused the request."""
+
+    status_code = 502
+    code = "embedding_failed"
+
+
+class VectorStoreError(AppError):
+    """The vector store could not be reached or refused the request."""
+
+    status_code = 502
+    code = "vector_store_failed"

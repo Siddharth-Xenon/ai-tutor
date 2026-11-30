@@ -97,13 +97,14 @@ async def test_reopened_conversation_holds_exact_blocks_and_request_metadata(
         {"type": "text", "text": "Hello!"},
     ]
     meta = assistant["request"]
-    assert meta["model"] == "claude-opus-5-5"
+    assert meta["model"] == "deepseek-v4-pro"
     assert meta["stop_reason"] == "end_turn"
     assert meta["usage"]["output_tokens"] == 100_000
     assert meta["time_to_first_token_ms"] >= 0
     assert meta["total_ms"] >= meta["time_to_first_token_ms"]
-    # Opus 5.5 default prices: $4 input + $2 output + $0.20 cache read per 1M/100k.
-    assert meta["cost_usd"] == pytest.approx(4.0 + 2.0 + 0.20)
+    # deepseek-v4-pro peak prices: $1.32 per 1M input, $3.96 per 1M output
+    # (100k -> $0.396), $0.044 per 1M cache reads.
+    assert meta["cost_usd"] == pytest.approx(1.32 + 0.396 + 0.044)
     assert user["request"] is None
 
 

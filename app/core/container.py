@@ -27,10 +27,13 @@ class Container:
 
 def build_model_client(settings: Settings) -> ModelClient:
     key = settings.anthropic_api_key
-    # With no key in settings the SDK resolves credentials itself
-    # (ANTHROPIC_API_KEY, an `ant auth login` profile, ...).
-    client = AsyncAnthropic(api_key=key.get_secret_value()) if key else AsyncAnthropic()
-    return AnthropicModelClient(client)
+    # An unset key falls through to the SDK
+    # (ANTHROPIC_API_KEY in the environment, an `ant auth login` profile).
+    client = AsyncAnthropic(
+        api_key=key.get_secret_value() if key else None,
+        base_url=settings.model_base_url,
+    )
+    return AnthropicModelClient(client, refusal_fallback=settings.refusal_fallback)
 
 
 def build_container(

@@ -39,7 +39,7 @@ async def test_stream_ends_with_one_response_matching_the_deltas(
 ) -> None:
     client = make_client()
     request = ModelRequest(
-        model="claude-opus-5-5",
+        model=Settings().tutor_model,
         effort="low",
         system="Answer in one short sentence.",
         messages=[
@@ -64,4 +64,4 @@ async def test_stream_ends_with_one_response_matching_the_deltas(
     assert set(final.usage) >= USAGE_KEYS
     assert all(isinstance(final.usage[k], int) for k in USAGE_KEYS)
     assert final.usage["output_tokens"] > 0
-    assert final.model.startswith("claude-")
+    assert final.model

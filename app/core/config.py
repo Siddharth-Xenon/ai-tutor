@@ -20,8 +20,16 @@ class ModelPrice(BaseModel):
 
 
 def _default_prices() -> dict[str, ModelPrice]:
-    # Cache writes use the 5-minute TTL rate (1.25x input).
+    # DeepSeek: peak rates (off-peak is half), so recorded cost is an upper
+    # bound. DeepSeek caches automatically and does not bill cache writes.
+    # Claude: cache writes use the 5-minute TTL rate (1.25x input).
     return {
+        "deepseek-v4-pro": ModelPrice(
+            input=1.32, output=3.96, cache_read=0.044, cache_write=0.0
+        ),
+        "deepseek-flash": ModelPrice(
+            input=0.30, output=1.20, cache_read=0.006, cache_write=0.0
+        ),
         "claude-opus-5-5": ModelPrice(
             input=4.0, output=20.0, cache_read=0.20, cache_write=5.0
         ),
@@ -38,13 +46,24 @@ class Settings(BaseSettings):
     """All runtime configuration. Secrets are ``SecretStr`` and never logged."""
 
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,  # a blank line in .env means "use the default"
+        extra="ignore",
     )
 
+    # The model is reached through the Anthropic SDK. The base URL picks the
+    # provider: DeepSeek's Anthropic-compatible endpoint by default (ADR-0007);
+    # set it to https://api.anthropic.com to call Claude directly. Named
+    # MODEL_BASE_URL, not ANTHROPIC_BASE_URL, because Claude tooling exports
+    # that one and it would silently send the DeepSeek key to Anthropic.
     anthropic_api_key: SecretStr | None = None
+    model_base_url: str = "https://api.deepseek.com/anthropic"
+    # Anthropic's server-side refusal fallback. DeepSeek does not support it.
+    refusal_fallback: bool = False
     database_url: str = "sqlite+aiosqlite:///data/tutor.db"
 
-    tutor_model: str = "claude-opus-5-5"
+    tutor_model: str = "deepseek-v4-pro"
     tutor_effort: str = "medium"
     tutor_max_tokens: int = Field(default=64_000, gt=0)
 

@@ -219,6 +219,26 @@ def test_a_visual_cannot_reach_the_network_or_the_page(
     assert sent_by_frames == []
 
 
+def test_a_visual_cannot_navigate_its_frame_to_another_page(
+    page: Page, model: ScriptedModelClient
+) -> None:
+    # The sandbox lets a frame navigate itself, and the Visual's own CSP does
+    # not govern that; the app page's frame-src does.
+    navigated: list[str] = []
+
+    def outside(route: Route) -> None:
+        navigated.append(route.request.url)
+        route.fulfill(body="<p>An outside page</p>", content_type="text/html")
+
+    page.context.route("https://example.com/**", outside)
+    leaves = '<p>Here</p><script>location.href = "https://example.com/";</script>'
+
+    with page.expect_console_message(lambda m: "frame-src" in m.text):
+        show_visual(page, model, leaves)
+
+    assert navigated == []
+
+
 def test_a_visual_that_throws_shows_the_broken_notice(
     page: Page, model: ScriptedModelClient
 ) -> None:

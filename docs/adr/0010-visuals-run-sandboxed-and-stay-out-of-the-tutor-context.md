@@ -16,5 +16,6 @@ The Tutor can call a `visualize` tool to have the Visualizer Subagent (ADR-0005)
 
 - Checks cover syntax only. Runtime errors are caught inside the frame and shown to the User as a broken Visual. The Tutor never learns of them.
 - There is no code-enforced size cap and no URL check. The CSP is what stops external loads, and the Visualizer's `max_tokens` bounds size.
+- The frame's own CSP does not stop a Visual navigating its frame to another URL, and the sandbox allows it. Nothing could leave that way (the opaque origin holds no data), but an outside page could appear inside the card. So the app sends `Content-Security-Policy: frame-src 'none'` with every response: the embedding page's `frame-src` governs its frames' navigations, and a `srcdoc` frame fetches nothing, so Visuals still load.
 - The Tutor can describe a Visual's controls only from its caption, so the Visualizer prompt must write captions that name the controls.
 - The app injects a base stylesheet (fonts, colour variables, light/dark) into every frame, so Visuals look native and stay small.

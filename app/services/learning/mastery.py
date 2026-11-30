@@ -9,6 +9,8 @@ Quiz and even by guessing.
 from dataclasses import dataclass
 from typing import Literal
 
+from app.models.concept import Mastery
+
 type MasteryEvent = Literal["explained", "correct", "wrong"]
 
 MASTERED_STREAK = 2
@@ -16,7 +18,7 @@ MASTERED_STREAK = 2
 
 @dataclass(frozen=True, slots=True)
 class MasteryState:
-    mastery: str
+    mastery: Mastery
     streak: int
 
 

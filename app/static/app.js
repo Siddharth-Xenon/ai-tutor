@@ -450,7 +450,7 @@ async function streamReply(url, body) {
   const reply = addMessage("assistant", "");
   let replyText = "";
   let failed = null;
-  let cited = false;
+  let ended = false;
   const trace = createTrace(reply);
   const runs = new Map();  // run_id -> nested group; tagged events go there
   try {
@@ -489,7 +489,7 @@ async function streamReply(url, body) {
         reply.innerHTML = renderMarkdown(replyText);
         pane.scrollTop = pane.scrollHeight;
       } else if (event.name === "turn_end" || event.name === "quiz_pending") {
-        cited = true;  // the re-render below shows the Quiz card and locks the chat
+        ended = true;  // the re-render below shows the Quiz card and locks the chat
       }
     }
   } catch (err) {
@@ -505,7 +505,7 @@ async function streamReply(url, body) {
     stopButton.hidden = true;
     sendButton.disabled = quizLocked;
     // Citations live only in the stored blocks: re-render the finished turn.
-    if (cited) await openConversation(currentId);
+    if (ended) await openConversation(currentId);
     else { await loadList(); prefillMessage(); }
   }
 }

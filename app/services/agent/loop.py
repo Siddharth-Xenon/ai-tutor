@@ -38,6 +38,7 @@ import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import aclosing
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app.core.config import ModelPrice
@@ -56,6 +57,7 @@ from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
     PausedEvent,
+    RunStatus,
     ServerToolEvent,
     SubagentEvent,
     TextDeltaEvent,
@@ -75,10 +77,24 @@ logger = logging.getLogger(__name__)
 MODEL_FAILED = "The Tutor could not reply. Try again."
 ONE_PAUSE = "Only one {name} call is allowed per response. This one was not run."
 
-NOTICES: dict[str, str] = {
-    "max_tokens": "The reply was cut off because it reached the length limit.",
-    "refusal": "The model declined to continue this reply.",
-    "tool_round_cap": "The reply stopped after reaching the tool step limit.",
+
+@dataclass(frozen=True, slots=True)
+class Notice:
+    """Why a run ended early: the text the User sees and the run status."""
+
+    text: str
+    run_status: RunStatus
+    """What a Subagent run that ends on this notice is stored as."""
+
+
+NOTICES: dict[str, Notice] = {
+    "max_tokens": Notice(
+        "The reply was cut off because it reached the length limit.", "failed"
+    ),
+    "refusal": Notice("The model declined to continue this reply.", "refused"),
+    "tool_round_cap": Notice(
+        "The reply stopped after reaching the tool step limit.", "capped"
+    ),
 }
 
 
@@ -175,12 +191,12 @@ class AgentLoop:
                 # pause stays the tail, which Retry resumes.
                 rounds += 1
                 if rounds >= spec.max_tool_rounds:
-                    yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"])
+                    yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"].text)
                     yield TurnEndEvent(stop)
                     return
                 continue  # the paused response is the last message; resend it
             if stop in ("max_tokens", "refusal"):
-                yield NoticeEvent(stop, NOTICES[stop])
+                yield NoticeEvent(stop, NOTICES[stop].text)
                 yield TurnEndEvent(stop)
                 return
             calls = [b for b in response.content if b["type"] == "tool_use"]
@@ -190,10 +206,10 @@ class AgentLoop:
 
             for call in calls:
                 yield ToolCallEvent(call["id"], call["name"], call.get("input"))
-            if _final_call(spec, calls) is not None:
+            if spec.first_valid_call(calls, spec.final_tool) is not None:
                 yield TurnEndEvent(stop)
                 return
-            pause = _pause_call(spec, calls)
+            pause = spec.first_valid_call(calls, spec.pause_tool)
             emitted: asyncio.Queue[SubagentEvent] = asyncio.Queue()
             gathered = asyncio.gather(
                 *(
@@ -223,7 +239,7 @@ class AgentLoop:
 
             rounds += 1
             if rounds >= spec.max_tool_rounds:
-                yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"])
+                yield NoticeEvent("tool_round_cap", NOTICES["tool_round_cap"].text)
                 yield TurnEndEvent(stop)
                 return
 
@@ -365,35 +381,6 @@ async def _drain[T](
             getter.cancel()
     while not queue.empty():
         yield queue.get_nowait()
-
-
-def _final_call(spec: AgentSpec, calls: list[ContentBlock]) -> ContentBlock | None:
-    """The first valid call to the spec's final tool, if any."""
-    if spec.final_tool is None:
-        return None
-    return next(
-        (
-            call
-            for call in calls
-            if call["name"] == spec.final_tool and spec.tools.validate(call) is None
-        ),
-        None,
-    )
-
-
-def _pause_call(spec: AgentSpec, calls: list[ContentBlock]) -> ContentBlock | None:
-    """The first call to the pause tool whose input is valid, if any. An
-    invalid one runs through the registry and gets its ``is_error`` result."""
-    if spec.pause_tool is None:
-        return None
-    return next(
-        (
-            call
-            for call in calls
-            if call["name"] == spec.pause_tool and spec.tools.validate(call) is None
-        ),
-        None,
-    )
 
 
 def _server_tool_events(content: list[ContentBlock]) -> list[ServerToolEvent]:

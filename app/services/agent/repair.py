@@ -4,12 +4,9 @@ Before any run starts, each ``tool_use`` in the last assistant message that
 has no result gets an ``is_error`` result saying it was interrupted. Tools
 are never re-run automatically; the agent is told and decides. One rule
 covers Stop, disconnect, crash and ``max_tokens``.
-
-Callers that hold some calls open on purpose (a pending Quiz) pass their ids
-in ``exempt``.
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from typing import cast
 
 from app.core.ports import ApiMessage, ContentBlock
@@ -19,9 +16,7 @@ INTERRUPTED = (
 )
 
 
-def tail_repair(
-    history: Sequence[ApiMessage], exempt: Collection[str] = ()
-) -> list[ContentBlock]:
+def tail_repair(history: Sequence[ApiMessage]) -> list[ContentBlock]:
     """Return the ``tool_result`` blocks to store after the last assistant
     message, or an empty list when nothing is unanswered."""
     last_assistant = next(
@@ -49,9 +44,7 @@ def tail_repair(
             "is_error": True,
         }
         for block in _blocks(history[last_assistant])
-        if block.get("type") == "tool_use"
-        and block["id"] not in answered
-        and block["id"] not in exempt
+        if block.get("type") == "tool_use" and block["id"] not in answered
     ]
 
 

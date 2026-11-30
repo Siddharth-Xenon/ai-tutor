@@ -221,6 +221,35 @@ class Span(Protocol):
         ...
 
 
+class NoopSpan:
+    """A span that records nothing: tracing off, or an adapter that failed to
+    start one (tracing never fails a turn)."""
+
+    def child(
+        self,
+        name: str,
+        kind: SpanKind,
+        *,
+        input: Any = None,
+        metadata: dict[str, Any] | None = None,
+        model: str | None = None,
+    ) -> Span:
+        return self
+
+    def end(
+        self,
+        *,
+        output: Any = None,
+        error: str | None = None,
+        generation: GenerationFacts | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        return None
+
+
+NOOP_SPAN: Span = NoopSpan()
+
+
 class Tracer(Protocol):
     """Starts traces: one per Tutor turn, or per agent run with no parent."""
 

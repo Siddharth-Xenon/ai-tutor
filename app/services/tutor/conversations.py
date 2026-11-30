@@ -1,13 +1,14 @@
 """Creating, listing and reopening Conversations."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 from app.core.database import Database
 from app.core.exceptions import ConversationNotFoundError
+from app.core.ports import ApiMessage
 from app.models.agent_run import AgentRun
 from app.models.conversation import Conversation, Message
 from app.repositories.agent_runs import AgentRunRepository
@@ -33,6 +34,26 @@ def title_from_message(text: str) -> str:
     return flat[: TITLE_MAX - 1].rstrip() + "…"
 
 
+def api_messages(rows: Iterable[Message]) -> list[ApiMessage]:
+    """Stored messages as ``{role, content}``, context messages included."""
+    return [{"role": row.role, "content": row.content} for row in rows]
+
+
+def request_metadata(row: Message) -> RequestMetadata | None:
+    """The facts of the model request that produced ``row``; ``None`` for a
+    message no request produced (the User's own)."""
+    if row.model is None:
+        return None
+    return RequestMetadata(
+        model=row.model,
+        usage=row.usage or {},
+        stop_reason=row.stop_reason,
+        time_to_first_token_ms=row.time_to_first_token_ms or 0,
+        total_ms=row.total_ms or 0,
+        cost_usd=row.cost_usd,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ConversationSummary:
     id: str
@@ -54,17 +75,7 @@ class StoredMessage:
 
     @classmethod
     def of(cls, row: Message) -> StoredMessage:
-        request = None
-        if row.model is not None:
-            request = RequestMetadata(
-                model=row.model,
-                usage=row.usage or {},
-                stop_reason=row.stop_reason,
-                time_to_first_token_ms=row.time_to_first_token_ms or 0,
-                total_ms=row.total_ms or 0,
-                cost_usd=row.cost_usd,
-            )
-        return cls(row.id, row.role, row.content, row.created_at, request)
+        return cls(row.id, row.role, row.content, row.created_at, request_metadata(row))
 
 
 @dataclass(frozen=True, slots=True)

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from app.core.ports import ContentBlock
-from app.services.agent.events import SubagentEvent
+from app.services.agent.events import RunStatus, SubagentEvent
 from app.services.agent.usage import RequestMetadata
 
 
@@ -30,7 +30,7 @@ class AgentRunStore(Protocol):
         metadata: RequestMetadata | None,
     ) -> None: ...
 
-    async def finish(self, run_id: str, status: str) -> None: ...
+    async def finish(self, run_id: str, status: RunStatus) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)

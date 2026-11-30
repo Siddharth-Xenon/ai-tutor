@@ -8,6 +8,7 @@ import asyncio
 from dataclasses import dataclass
 
 from app.core.database import Database
+from app.models.concept import Mastery
 from app.repositories.concepts import ConceptRepository
 from app.services.learning.concepts import concept_key, display_name
 from app.services.learning.mastery import MasteryState, apply_event
@@ -16,10 +17,10 @@ from app.services.learning.mastery import MasteryState, apply_event
 @dataclass(frozen=True, slots=True)
 class ConceptMastery:
     concept: str
-    mastery: str
+    mastery: Mastery
 
 
-def mastery_after_explained(mastery: str) -> str:
+def mastery_after_explained(mastery: Mastery) -> Mastery:
     return apply_event(MasteryState(mastery, 0), "explained").mastery
 
 
@@ -37,9 +38,7 @@ class ExplainedRecorder:
             raise ValueError("A Concept name must not be blank")
         async with self._lock, self._database.unit_of_work() as session:
             repository = ConceptRepository(session)
-            concept = await repository.get(key) or await repository.add(
-                key, display_name(name)
-            )
+            concept = await repository.get_or_add(key, display_name(name))
             await repository.add_event(key, kind="explained", origin="tutor")
             concept.mastery = mastery_after_explained(concept.mastery)
             return ConceptMastery(concept.display_name, concept.mastery)

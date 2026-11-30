@@ -23,23 +23,18 @@ from app.services.agent.calls import AgentRunStore
 from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
+    RunStatus,
     SubagentEndEvent,
     SubagentEvent,
     SubagentStartEvent,
     ToolCallEvent,
 )
-from app.services.agent.loop import AgentLoop
+from app.services.agent.loop import NOTICES, AgentLoop
 from app.services.agent.spec import AgentSpec
 from app.services.agent.usage import RequestMetadata
 from app.utils.shield import finish_shielded
 
 __all__ = ["AgentRunStore", "SubagentRunner", "merge"]
-
-_NOTICE_STATUS = {
-    "refusal": "refused",
-    "tool_round_cap": "capped",
-    "max_tokens": "failed",
-}
 
 
 class _RunSink:
@@ -87,7 +82,7 @@ class SubagentRunner:
         history: list[dict[str, Any]] = [
             {"role": "user", "content": [{"type": "text", "text": brief}]}
         ]
-        status = "completed"
+        status: RunStatus = "completed"
         result: Any = None
         try:
             await store.add_message(run_id, "user", history[0]["content"], None)
@@ -98,7 +93,8 @@ class SubagentRunner:
                 if isinstance(event, ErrorEvent):
                     status = "failed"
                 elif isinstance(event, NoticeEvent):
-                    status = _NOTICE_STATUS.get(event.kind, "failed")
+                    notice = NOTICES.get(event.kind)
+                    status = notice.run_status if notice else "failed"
                 elif isinstance(event, ToolCallEvent) and _is_final(spec, event):
                     result = event.input
                 yield replace(event, run_id=run_id)
@@ -123,10 +119,8 @@ class SubagentRunner:
 
 
 def _is_final(spec: AgentSpec, event: ToolCallEvent) -> bool:
-    if event.tool != spec.final_tool:
-        return False
     block = {"id": event.id, "name": event.tool, "input": event.input}
-    return spec.tools.validate(block) is None
+    return spec.first_valid_call([block], spec.final_tool) is not None
 
 
 async def merge[T](streams: Sequence[AsyncIterator[T]]) -> AsyncIterator[T]:

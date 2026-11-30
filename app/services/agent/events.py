@@ -1,7 +1,7 @@
 """Run events, each tagged with a ``run_id`` (``None`` for the Tutor)."""
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,14 +120,18 @@ class SubagentStartEvent:
     name: str = "subagent_start"
 
 
+type RunStatus = Literal["completed", "failed", "refused", "capped", "cancelled"]
+"""How an agent run ended. ``cancelled`` (Stop or a disconnect) is stored,
+never streamed."""
+
+
 @dataclass(frozen=True, slots=True)
 class SubagentEndEvent:
-    """A Subagent run ended. ``status`` is ``completed``, ``failed``,
-    ``refused`` or ``capped``. ``result`` is the final tool's input (or
+    """A Subagent run ended. ``result`` is the final tool's input (or
     ``None``); it stays on the server."""
 
     run_id: str
-    status: str
+    status: RunStatus
     result: Any = None
     name: str = "subagent_end"
 

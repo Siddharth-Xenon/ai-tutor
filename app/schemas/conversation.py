@@ -5,6 +5,8 @@ from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.schemas.quiz import QuizOut
+
 
 class SendMessage(BaseModel):
     text: str = Field(min_length=1, max_length=50_000)
@@ -50,7 +52,7 @@ class PendingQuizOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     tool_use_id: str
-    quiz: dict[str, Any]
+    quiz: QuizOut
 
 
 class UsageTotalsOut(BaseModel):

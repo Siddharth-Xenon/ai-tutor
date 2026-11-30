@@ -27,7 +27,7 @@ from pathlib import Path
 from app.core.database import Database
 from app.core.exceptions import AppError, NotAPdfError, SourceNotFoundError
 from app.core.ports import Extractor
-from app.models.source import Chunk, Source
+from app.models.source import Chunk, Source, SourceStatus
 from app.repositories.sources import SourceRepository
 from app.services.rag.chunker import CHUNKER_VERSION, ChunkDraft, chunk_pages
 from app.services.rag.indexing import LibraryIndex
@@ -43,7 +43,7 @@ UNEXPECTED = "Ingestion failed unexpectedly."
 class SourceInfo:
     id: str
     filename: str
-    status: str
+    status: SourceStatus
     error: str | None
     page_count: int | None
     skipped_pages: list[int]

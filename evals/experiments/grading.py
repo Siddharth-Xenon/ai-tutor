@@ -45,6 +45,7 @@ from app.services.learning.grader import (
     grader_spec,
     grading_brief,
 )
+from app.utils.counts import add_counts
 from evals import harness
 from evals.stats import (
     Interval,
@@ -117,8 +118,7 @@ class _Recorder:
     async def assistant(
         self, content: list[ContentBlock], metadata: RequestMetadata
     ) -> None:
-        for key, value in metadata.usage.items():
-            self.usage[key] = self.usage.get(key, 0) + value
+        self.usage = add_counts(self.usage, metadata.usage)
         self.cost_usd += metadata.cost_usd or 0.0
 
     async def tool_results(self, content: list[ContentBlock]) -> None:
@@ -154,11 +154,11 @@ def history_for(arm: Arm, item: GradingItem) -> list[ApiMessage]:
 
 
 async def grade(
-    loop: AgentLoop, spec: AgentSpec, arm: Arm, item: GradingItem, repeat: int
+    loop: AgentLoop, arm: Arm, item: GradingItem, repeat: int
 ) -> ItemResult:
     recorder = _Recorder()
     verdict: GradeVerdict | None = None
-    async for event in loop.run(spec, history_for(arm, item), recorder):
+    async for event in loop.run(arm.spec, history_for(arm, item), recorder):
         if isinstance(event, ToolCallEvent) and event.tool == SUBMIT_GRADE:
             try:
                 verdict = GradeVerdict.model_validate(event.input)
@@ -189,7 +189,7 @@ async def run_arm(
 
     async def one(item: GradingItem, repeat: int) -> ItemResult:
         async with gate:
-            return await grade(loop, arm.spec, arm, item, repeat)
+            return await grade(loop, arm, item, repeat)
 
     return list(
         await asyncio.gather(*(one(item, r) for r in range(repeats) for item in items))
@@ -374,15 +374,11 @@ async def run_experiment(
         results = await run_arm(
             model_client, settings, arm, items, repeats, concurrency
         )
-        usage: dict[str, int] = {}
-        for r in results:
-            for key, value in r.usage.items():
-                usage[key] = usage.get(key, 0) + value
         record["arms"][arm.name] = {
             "model": arm.spec.model,
             "model_base_url": settings.model_base_url,
             "isolated": arm.isolated,
-            "usage": usage,
+            "usage": add_counts(*(r.usage for r in results)),
             "cost_usd": sum(r.cost_usd for r in results),
             "items": [dataclasses.asdict(r) for r in results],
         }

@@ -18,7 +18,7 @@ from typing import Any
 
 from langfuse import Langfuse, propagate_attributes
 
-from app.core.ports import GenerationFacts, Span, SpanKind
+from app.core.ports import NOOP_SPAN, GenerationFacts, Span, SpanKind
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ class LangfuseSpan:
                 )
         except Exception:
             logger.exception("Could not start span %s", name)
-            return _DEAD
+            return NOOP_SPAN
         return LangfuseSpan(observation, self._trace)
 
     def end(
@@ -117,35 +117,6 @@ class LangfuseSpan:
             logger.exception("Could not end a span")
 
 
-class _DeadSpan:
-    """Stands in when Langfuse failed to start a span: tracing never fails a
-    turn."""
-
-    def child(
-        self,
-        name: str,
-        kind: SpanKind,
-        *,
-        input: Any = None,
-        metadata: dict[str, Any] | None = None,
-        model: str | None = None,
-    ) -> Span:
-        return self
-
-    def end(
-        self,
-        *,
-        output: Any = None,
-        error: str | None = None,
-        generation: GenerationFacts | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> None:
-        return None
-
-
-_DEAD: Span = _DeadSpan()
-
-
 class LangfuseTracer:
     def __init__(self, client: Langfuse) -> None:
         self._client = client
@@ -166,7 +137,7 @@ class LangfuseTracer:
                 )
         except Exception:
             logger.exception("Could not start trace %s", name)
-            return _DEAD
+            return NOOP_SPAN
         return LangfuseSpan(observation, attributes)
 
     def shutdown(self) -> None:

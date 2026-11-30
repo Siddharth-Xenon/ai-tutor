@@ -6,17 +6,13 @@ per-item results, tokens and cost. Only the result table each experiment
 renders is committed, under ``evals/results/``.
 """
 
-import contextlib
 import hashlib
 import json
 import subprocess
-import tempfile
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-
-from app.core.database import Database
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDENS = ROOT / "evals" / "goldens"
@@ -77,16 +73,3 @@ def write_record(run_dir: Path, record: dict[str, Any]) -> None:
     (run_dir / "run.json").write_text(
         json.dumps(record, indent=2, default=str), encoding="utf-8"
     )
-
-
-@contextlib.asynccontextmanager
-async def temporary_database() -> AsyncGenerator[Database]:
-    """A fresh SQLite database for one run, deleted afterwards; the User's
-    database is never touched."""
-    with tempfile.TemporaryDirectory(prefix="eval-") as folder:
-        database = Database(f"sqlite+aiosqlite:///{Path(folder) / 'eval.db'}")
-        await database.create_all()
-        try:
-            yield database
-        finally:
-            await database.dispose()

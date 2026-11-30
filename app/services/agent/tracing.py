@@ -10,7 +10,7 @@ import asyncio
 from contextvars import ContextVar
 from typing import Any
 
-from app.core.ports import GenerationFacts, Span, SpanKind, Tracer
+from app.core.ports import NOOP_SPAN, Span, SpanKind, Tracer
 from app.services.agent.events import (
     ErrorEvent,
     NoticeEvent,
@@ -20,29 +20,6 @@ from app.services.agent.events import (
     TurnEndEvent,
     UsageEvent,
 )
-
-
-class NoopSpan:
-    def child(
-        self,
-        name: str,
-        kind: SpanKind,
-        *,
-        input: Any = None,
-        metadata: dict[str, Any] | None = None,
-        model: str | None = None,
-    ) -> Span:
-        return self
-
-    def end(
-        self,
-        *,
-        output: Any = None,
-        error: str | None = None,
-        generation: GenerationFacts | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> None:
-        return None
 
 
 class NoopTracer:
@@ -62,7 +39,6 @@ class NoopTracer:
         return None
 
 
-NOOP_SPAN: Span = NoopSpan()
 NOOP_TRACER: Tracer = NoopTracer()
 
 current_span: ContextVar[Span | None] = ContextVar("current_span", default=None)

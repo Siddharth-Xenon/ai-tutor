@@ -40,6 +40,7 @@ from app.repositories.sources import SourceRepository
 from app.services.agent.events import (
     NoticeEvent,
     PausedEvent,
+    RunStatus,
     SubagentEndEvent,
     SubagentEvent,
     ToolCallEvent,
@@ -66,7 +67,7 @@ from app.services.tutor.context import (
     context_snapshot,
     to_api_history,
 )
-from app.services.tutor.conversations import title_from_message
+from app.services.tutor.conversations import api_messages, title_from_message
 from app.services.tutor.quiz import ASK_QUIZ, QuizPendingEvent, redact
 from app.services.tutor.specs import tutor_spec
 from app.utils.shield import finish_shielded
@@ -287,12 +288,7 @@ class TutorTurn:
     async def _history(
         repository: ConversationRepository, conversation_id: str
     ) -> list[ApiMessage]:
-        return to_api_history(
-            [
-                {"role": m.role, "content": m.content}
-                for m in await repository.messages(conversation_id)
-            ]
-        )
+        return to_api_history(api_messages(await repository.messages(conversation_id)))
 
     async def _prepare(
         self, conversation_id: str, text: str | None
@@ -308,7 +304,7 @@ class TutorTurn:
             if await PendingQuizRepository(session).get(conversation_id) is not None:
                 raise QuizPendingError()
             messages = await repository.messages(conversation_id)
-            stored = [{"role": m.role, "content": m.content} for m in messages]
+            stored = api_messages(messages)
             # Context messages are user-side and hold no tool results, so
             # tail repair ignores them.
             repair = tail_repair(stored)
@@ -440,6 +436,6 @@ class _AgentRunStore:
                 metadata.cost_usd if metadata else None,
             )
 
-    async def finish(self, run_id: str, status: str) -> None:
+    async def finish(self, run_id: str, status: RunStatus) -> None:
         async with self._database.unit_of_work() as session:
             await AgentRunRepository(session).finish(run_id, status)

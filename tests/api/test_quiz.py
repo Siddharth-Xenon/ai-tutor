@@ -300,3 +300,70 @@ async def test_a_scripted_tutor_has_no_way_to_record_a_correct_answer(
     await answer(client, cid, {"tool_use_id": tool_use_id, "answers": [{"option": 0}]})
     result = quiz_result(last_user_blocks(model), tool_use_id)
     assert mastery_of(result) == ["practicing"]
+
+
+def stored_quiz_turn(
+    messages: list[dict[str, Any]], tool_use_id: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The ``ask_quiz`` call and the User's answer message, as the UI reads
+    them on reload to split the Quiz reply, the answers and the next reply."""
+    call = next(
+        b
+        for m in messages
+        if m["role"] == "assistant"
+        for b in m["content"]
+        if b["type"] == "tool_use" and b["id"] == tool_use_id
+    )
+    answer_message = next(
+        m
+        for m in messages
+        if m["role"] == "user"
+        and any(b.get("tool_use_id") == tool_use_id for b in m["content"])
+    )
+    return call, answer_message
+
+
+async def test_reload_holds_each_question_and_answer_between_the_two_replies(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    cid, events = await pause_on_quiz(client, model, n=2)
+    tool_use_id = events[-1][1]["tool_use_id"]
+    model.script(ScriptedReply("Half right."))
+    await answer(
+        client,
+        cid,
+        {"tool_use_id": tool_use_id, "answers": [{"option": 0}, {"option": 2}]},
+    )
+
+    messages = (await detail(client, cid))["messages"]
+
+    # The answer message has no text block, so the UI must treat the Quiz
+    # result itself as the start of the User's turn.
+    assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant"]
+    call, answer_message = stored_quiz_turn(messages, tool_use_id)
+    assert answer_message is messages[2]
+    assert all(b["type"] == "tool_result" for b in answer_message["content"])
+    assert call["name"] == "ask_quiz"
+    assert call["input"]["concept"] == "Backpropagation"
+    prompts = [q["prompt"] for q in call["input"]["questions"]]
+    assert prompts == ["Question 0?", "Question 1?"]
+    result = quiz_result(answer_message["content"], tool_use_id)
+    assert [q["answer"] for q in result["questions"]] == ["Chain rule", "Ohm's law"]
+    assert [q["correct"] for q in result["questions"]] == [True, False]
+    assert messages[3]["content"][-1] == {"type": "text", "text": "Half right."}
+
+
+async def test_reload_holds_a_skipped_quiz_between_the_two_replies(
+    client: httpx.AsyncClient, model: ScriptedModelClient
+) -> None:
+    cid, events = await pause_on_quiz(client, model)
+    tool_use_id = events[-1][1]["tool_use_id"]
+    model.script(ScriptedReply("No problem."))
+    await answer(client, cid, {"tool_use_id": tool_use_id, "skipped": True})
+
+    messages = (await detail(client, cid))["messages"]
+
+    assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant"]
+    _, answer_message = stored_quiz_turn(messages, tool_use_id)
+    assert answer_message is messages[2]
+    assert quiz_result(answer_message["content"], tool_use_id) == {"skipped": True}

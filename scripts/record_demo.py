@@ -1,10 +1,10 @@
 """Record demo mode's fixture database with the real adapters.
 
 Needs the keys in ``.env`` (model, OpenAI, Pinecone) and spends a few cents.
-Run from the repo root on a freshly reindexed Library, then commit
-``demo/fixture.db``::
+Run it as a module from the repo root (so ``app`` imports) on a freshly
+reindexed Library, then commit ``demo/fixture.db``::
 
-    .venv/Scripts/python scripts/record_demo.py path/to/source.pdf
+    .venv/Scripts/python -m scripts.record_demo path/to/source.pdf
 
 It records four Conversations through the real app: a plain teaching turn,
 a ``search_sources`` turn over the given PDF, a Researcher run, and a Quiz
@@ -12,9 +12,9 @@ answered with one option and one free-text answer (a Grader run). Check each
 in ``python -m app demo`` afterwards; re-run if the model strayed.
 """
 
+import argparse
 import asyncio
 import json
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -122,7 +122,12 @@ async def record(
 
 
 if __name__ == "__main__":
-    source = Path(sys.argv[1])
+    parser = argparse.ArgumentParser(
+        prog="python -m scripts.record_demo",
+        description=f"Record {FIXTURE.as_posix()} with the real adapters (paid calls).",
+    )
+    parser.add_argument("pdf", type=Path, help="the Source the turns search")
+    source: Path = parser.parse_args().pdf
     FIXTURE.parent.mkdir(exist_ok=True)
     FIXTURE.unlink(missing_ok=True)
     settings = Settings(database_url=f"sqlite+aiosqlite:///{FIXTURE.as_posix()}")

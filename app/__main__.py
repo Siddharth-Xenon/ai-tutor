@@ -44,7 +44,8 @@ def _demo() -> None:
 
     if not FIXTURE.exists():
         raise SystemExit(
-            "No demo/fixture.db yet: record it with scripts/record_demo.py."
+            "No demo/fixture.db yet: record it with"
+            " python -m scripts.record_demo path/to/source.pdf."
         )
     DEMO_DATABASE.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(FIXTURE, DEMO_DATABASE)

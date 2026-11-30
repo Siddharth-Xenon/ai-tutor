@@ -45,6 +45,7 @@ from app.services.learning.grader import (
     grader_spec,
     grading_brief,
 )
+from app.utils.counts import add_counts
 from evals import harness
 from evals.stats import (
     Interval,
@@ -117,8 +118,7 @@ class _Recorder:
     async def assistant(
         self, content: list[ContentBlock], metadata: RequestMetadata
     ) -> None:
-        for key, value in metadata.usage.items():
-            self.usage[key] = self.usage.get(key, 0) + value
+        self.usage = add_counts(self.usage, metadata.usage)
         self.cost_usd += metadata.cost_usd or 0.0
 
     async def tool_results(self, content: list[ContentBlock]) -> None:
@@ -374,15 +374,11 @@ async def run_experiment(
         results = await run_arm(
             model_client, settings, arm, items, repeats, concurrency
         )
-        usage: dict[str, int] = {}
-        for r in results:
-            for key, value in r.usage.items():
-                usage[key] = usage.get(key, 0) + value
         record["arms"][arm.name] = {
             "model": arm.spec.model,
             "model_base_url": settings.model_base_url,
             "isolated": arm.isolated,
-            "usage": usage,
+            "usage": add_counts(*(r.usage for r in results)),
             "cost_usd": sum(r.cost_usd for r in results),
             "items": [dataclasses.asdict(r) for r in results],
         }

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent_run import AgentRun
 from app.utils.clock import utc_now
+from app.utils.counts import add_counts
 
 
 class AgentRunRepository:
@@ -50,7 +51,7 @@ class AgentRunRepository:
         # JSON columns are replaced, not mutated, so the change is tracked.
         row.messages = [*row.messages, message]
         if usage is not None:
-            row.usage = _add(row.usage, usage)
+            row.usage = add_counts(row.usage, usage)
         if cost_usd is not None:
             row.cost_usd = (row.cost_usd or 0.0) + cost_usd
         await self._session.flush()
@@ -79,8 +80,3 @@ class AgentRunRepository:
         if row is None:
             raise LookupError(f"No agent run {run_id}")
         return row
-
-
-def _add(total: dict[str, int], more: dict[str, int]) -> dict[str, int]:
-    keys = total.keys() | more.keys()
-    return {k: total.get(k, 0) + more.get(k, 0) for k in sorted(keys)}

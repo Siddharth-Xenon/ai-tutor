@@ -154,11 +154,11 @@ def history_for(arm: Arm, item: GradingItem) -> list[ApiMessage]:
 
 
 async def grade(
-    loop: AgentLoop, spec: AgentSpec, arm: Arm, item: GradingItem, repeat: int
+    loop: AgentLoop, arm: Arm, item: GradingItem, repeat: int
 ) -> ItemResult:
     recorder = _Recorder()
     verdict: GradeVerdict | None = None
-    async for event in loop.run(spec, history_for(arm, item), recorder):
+    async for event in loop.run(arm.spec, history_for(arm, item), recorder):
         if isinstance(event, ToolCallEvent) and event.tool == SUBMIT_GRADE:
             try:
                 verdict = GradeVerdict.model_validate(event.input)
@@ -189,7 +189,7 @@ async def run_arm(
 
     async def one(item: GradingItem, repeat: int) -> ItemResult:
         async with gate:
-            return await grade(loop, arm.spec, arm, item, repeat)
+            return await grade(loop, arm, item, repeat)
 
     return list(
         await asyncio.gather(*(one(item, r) for r in range(repeats) for item in items))

@@ -78,7 +78,8 @@ class SubagentRunner:
         """Run ``spec`` on ``brief`` alone and stream its tagged events.
 
         Raises ``ValueError`` for a spec that could pause (Subagents are one
-        level deep). On cancellation the run is stored as ``cancelled``.
+        level deep). On cancellation or an early close the run is stored as
+        ``cancelled``; on any other exception, as ``failed``.
         ``span`` is the trace parent; by default the calling tool's span.
         """
         if spec.pause_tool is not None:
@@ -88,12 +89,11 @@ class SubagentRunner:
         history: list[dict[str, Any]] = [
             {"role": "user", "content": [{"type": "text", "text": brief}]}
         ]
-        await store.add_message(run_id, "user", history[0]["content"], None)
-        yield SubagentStartEvent(run_id, spec.name, parent_tool_use_id)
-
         status = "completed"
         result: Any = None
         try:
+            await store.add_message(run_id, "user", history[0]["content"], None)
+            yield SubagentStartEvent(run_id, spec.name, parent_tool_use_id)
             async for event in self._loop.run(
                 spec, history, _RunSink(store, run_id), span=span
             ):
@@ -104,14 +104,22 @@ class SubagentRunner:
                 elif isinstance(event, ToolCallEvent) and _is_final(spec, event):
                     result = event.input
                 yield replace(event, run_id=run_id)
-        except asyncio.CancelledError:
-            # Stop or a disconnect: the server keeps cancelling, so the write
-            # that records it must be shielded or it never lands.
+        except asyncio.CancelledError, GeneratorExit:
+            # Stop, a disconnect, or the caller closing the stream early: the
+            # server keeps cancelling, so the write that records it must be
+            # shielded or it never lands.
             finish = asyncio.ensure_future(store.finish(run_id, "cancelled"))
             _CLEANUP.add(finish)
             finish.add_done_callback(_CLEANUP.discard)
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(finish)
+            raise
+        except Exception:
+            # Any other failure (a store write, a bug in a tool or the loop)
+            # still ends the run. If recording that fails too, the original
+            # error is the one worth raising.
+            with contextlib.suppress(Exception):
+                await store.finish(run_id, "failed")
             raise
         if status == "completed" and spec.final_tool is not None and result is None:
             status = "failed"  # ended without a valid verdict
